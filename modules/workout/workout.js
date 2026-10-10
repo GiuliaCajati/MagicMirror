@@ -7,7 +7,7 @@ Module.register("workout", {
 		button.className = "workout-button";
 		button.type = "button";
 		button.textContent = "💪 Start Workout";
-		button.addEventListener("click", () => this.sendNotification("START_WORKOUT"));
+		button.addEventListener("click", () => this.sendSocketNotification("OPEN_WORKOUT"));
 
 		const hint = document.createElement("div");
 		hint.className = "workout-hint dimmed";

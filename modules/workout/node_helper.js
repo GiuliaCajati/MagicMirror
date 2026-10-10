@@ -8,9 +8,12 @@ module.exports = NodeHelper.create({
 	socketNotificationReceived (notification) {
 		if (notification !== "OPEN_WORKOUT") return;
 
-		execFile("xdg-open", [WORKOUT_URL], (error) => {
+		const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+		const args = process.platform === "win32" ? ["/c", "start", "", WORKOUT_URL] : [WORKOUT_URL];
+
+		execFile(command, args, (error) => {
 			if (error) {
-				Log.error(`Could not open workout URL in the default browser: ${error.message}`);
+				Log.error(`Could not open workout URL with ${command}: ${error.message}`);
 			}
 		});
 	}
