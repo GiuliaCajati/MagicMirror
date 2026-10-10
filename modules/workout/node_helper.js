@@ -2,24 +2,16 @@ const { execFile } = require("node:child_process");
 const NodeHelper = require("node_helper");
 const Log = require("logger");
 
-function openInBrowser (url) {
-	if (process.platform === "darwin") {
-		return execFile("open", [url]);
-	}
-
-	if (process.platform === "win32") {
-		return execFile("cmd", ["/c", "start", "", url]);
-	}
-
-	return execFile("xdg-open", [url]);
-}
+const WORKOUT_URL = "https://www.youtube.com/watch?v=pNqrkGnkUWc";
 
 module.exports = NodeHelper.create({
-	socketNotificationReceived (notification, url) {
+	socketNotificationReceived (notification) {
 		if (notification !== "OPEN_WORKOUT") return;
 
-		openInBrowser(url).on("error", (error) => {
-			Log.error(`Could not open workout URL: ${error.message}`);
+		execFile("xdg-open", [WORKOUT_URL], (error) => {
+			if (error) {
+				Log.error(`Could not open workout URL in the default browser: ${error.message}`);
+			}
 		});
 	}
 });
