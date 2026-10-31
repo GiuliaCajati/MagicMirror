@@ -45,7 +45,8 @@ let config = {
 			module: "workout",
 			position: "top_bar",
 			config: {
-				url: "https://www.youtube.com/watch?v=pNqrkGnkUWc"
+				url: "https://www.youtube.com/watch?v=pNqrkGnkUWc",
+				smileUrl: "https://www.youtube.com/watch?v=CJn5G_pxESg"
 			}
 		},
 		{

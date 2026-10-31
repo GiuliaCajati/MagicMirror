@@ -12,11 +12,17 @@ Module.register("workout", {
 		button.textContent = "💪 Start Workout";
 		button.addEventListener("click", () => this.openOverlay());
 
+		const smileButton = document.createElement("button");
+		smileButton.className = "workout-button";
+		smileButton.type = "button";
+		smileButton.textContent = ":)";
+		smileButton.addEventListener("click", () => this.openOverlay(this.config.smileUrl));
+
 		const hint = document.createElement("div");
 		hint.className = "workout-hint dimmed";
 		hint.textContent = "Say \"Start my workout\"";
 
-		wrapper.append(button, hint);
+		wrapper.append(button, smileButton, hint);
 		return wrapper;
 	},
 
@@ -24,9 +30,9 @@ Module.register("workout", {
 		return ["workout.css"];
 	},
 
-	openOverlay () {
+	openOverlay (url = this.config.url) {
 		if (this.overlay?.isConnected) return;
-		if (!this.config.url) {
+		if (!url) {
 			Log.error("Workout URL is missing from the workout module configuration");
 			return;
 		}
@@ -55,7 +61,7 @@ Module.register("workout", {
 		player.className = "workout-overlay-player";
 
 		const iframe = document.createElement("iframe");
-		iframe.src = this.getEmbedUrl(this.config.url);
+		iframe.src = this.getEmbedUrl(url);
 		iframe.title = "Workout video";
 		iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
 		iframe.allowFullscreen = true;
