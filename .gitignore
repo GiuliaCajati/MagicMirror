@@ -60,6 +60,8 @@ Temporary Items
 !/modules/pi-temperature/**
 !/modules/workout/
 !/modules/workout/**
+!/modules/calendar-panel/
+!/modules/calendar-panel/**
 
 # Ignore users config file but keep the samples.
 config
