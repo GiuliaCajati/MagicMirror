@@ -14,7 +14,7 @@ Module.register("workout", {
 
 		const hint = document.createElement("div");
 		hint.className = "workout-hint dimmed";
-		hint.textContent = 'Say "Start my workout"';
+		hint.textContent = "Say \"Start my workout\"";
 
 		wrapper.append(button, hint);
 		return wrapper;
@@ -26,59 +26,41 @@ Module.register("workout", {
 
 	openOverlay () {
 		if (this.overlay?.isConnected) return;
+		if (!this.config.url) {
+			Log.error("Workout URL is missing from the workout module configuration");
+			return;
+		}
 
 		const overlay = document.createElement("div");
 		overlay.className = "workout-overlay";
 		overlay.setAttribute("role", "dialog");
-		overlay.setAttribute("aria-modal", "true");
-		overlay.setAttribute("aria-label", "Workout video");
+		overlay.setAttribute("aria-modal", "false");
+		overlay.setAttribute("aria-label", "Workout");
 
 		const toolbar = document.createElement("div");
 		toolbar.className = "workout-overlay-toolbar";
 
-		const backButton = document.createElement("button");
-		backButton.className = "workout-overlay-button";
-		backButton.type = "button";
-		backButton.textContent = "✕ Back to Mirror";
-		backButton.addEventListener("click", () => this.closeOverlay());
+		const title = document.createElement("div");
+		title.className = "workout-overlay-title";
+		title.textContent = "Workout";
 
-		const fullScreenButton = document.createElement("button");
-		fullScreenButton.className = "workout-overlay-button";
-		fullScreenButton.type = "button";
-		fullScreenButton.textContent = "Full Screen";
-
-		const browserButton = document.createElement("button");
-		browserButton.className = "workout-overlay-button";
-		browserButton.type = "button";
-		browserButton.textContent = "Open in Browser";
-		browserButton.addEventListener("click", () => {
-			this.closeOverlay();
-			this.sendSocketNotification("OPEN_WORKOUT");
-		});
-
-		const actions = document.createElement("div");
-		actions.className = "workout-overlay-actions";
-		actions.append(fullScreenButton, browserButton);
-		toolbar.append(backButton, actions);
+		const closeButton = document.createElement("button");
+		closeButton.className = "workout-overlay-button";
+		closeButton.type = "button";
+		closeButton.textContent = "Close";
+		closeButton.addEventListener("click", () => this.closeOverlay());
+		toolbar.append(title, closeButton);
 
 		const player = document.createElement("div");
 		player.className = "workout-overlay-player";
 
 		const iframe = document.createElement("iframe");
-		iframe.src = "https://www.youtube.com/embed/pNqrkGnkUWc?autoplay=1&controls=1";
+		iframe.src = this.getEmbedUrl(this.config.url);
 		iframe.title = "Workout video";
 		iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
 		iframe.allowFullscreen = true;
 		iframe.referrerPolicy = "strict-origin-when-cross-origin";
 		player.appendChild(iframe);
-
-		fullScreenButton.addEventListener("click", () => {
-			if (iframe.requestFullscreen) {
-				iframe.requestFullscreen().catch((error) => {
-					Log.error(`Could not enter workout video fullscreen: ${error.message}`);
-				});
-			}
-		});
 
 		overlay.append(toolbar, player);
 		document.body.appendChild(overlay);
@@ -88,7 +70,24 @@ Module.register("workout", {
 			if (event.key === "Escape") this.closeOverlay();
 		};
 		window.addEventListener("keydown", this.escapeHandler);
-		backButton.focus();
+		closeButton.focus();
+	},
+
+	getEmbedUrl (url) {
+		const destination = new URL(url);
+		const isYoutubeHost = destination.hostname === "youtube.com" || destination.hostname.endsWith(".youtube.com");
+		const videoId = destination.hostname === "youtu.be"
+			? destination.pathname.slice(1)
+			: isYoutubeHost && destination.pathname === "/watch"
+				? destination.searchParams.get("v")
+				: null;
+
+		if (!videoId) return url;
+
+		const embedUrl = new URL(`https://www.youtube.com/embed/${encodeURIComponent(videoId)}`);
+		embedUrl.searchParams.set("autoplay", "1");
+		embedUrl.searchParams.set("controls", "1");
+		return embedUrl.toString();
 	},
 
 	closeOverlay () {
@@ -98,6 +97,8 @@ Module.register("workout", {
 			document.exitFullscreen().catch(() => {});
 		}
 
+		const iframe = this.overlay.querySelector("iframe");
+		if (iframe) iframe.src = "about:blank";
 		this.overlay.remove();
 		this.overlay = null;
 		window.removeEventListener("keydown", this.escapeHandler);

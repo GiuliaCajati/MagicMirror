@@ -4,9 +4,7 @@ const path = require("node:path");
 const NodeHelper = require("node_helper");
 const Log = require("logger");
 
-const WORKOUT_URL = "https://www.youtube.com/watch?v=pNqrkGnkUWc";
-
-function launchChromium () {
+function launchChromium (workoutUrl) {
 	const env = { ...process.env };
 	if (!env.XDG_RUNTIME_DIR) env.XDG_RUNTIME_DIR = `/run/user/${process.getuid()}`;
 	if (!env.WAYLAND_DISPLAY) env.WAYLAND_DISPLAY = "wayland-0";
@@ -16,7 +14,7 @@ function launchChromium () {
 		"--no-proxy-server",
 		`--user-data-dir=${path.join(os.homedir(), ".config", "magicmirror-workout-browser")}`,
 		"--new-window",
-		WORKOUT_URL
+		workoutUrl
 	];
 
 	const launch = (executable) => {
@@ -50,16 +48,17 @@ function launchChromium () {
 }
 
 module.exports = NodeHelper.create({
-	socketNotificationReceived (notification) {
-		if (notification !== "OPEN_WORKOUT") return;
+	socketNotificationReceived (notification, payload) {
+		if (notification !== "OPEN_WORKOUT" || typeof payload?.url !== "string") return;
+		const workoutUrl = payload.url;
 
 		if (process.platform === "linux") {
-			launchChromium();
+			launchChromium(workoutUrl);
 			return;
 		}
 
 		const command = process.platform === "darwin" ? "open" : "cmd";
-		const args = process.platform === "win32" ? ["/c", "start", "", WORKOUT_URL] : [WORKOUT_URL];
+		const args = process.platform === "win32" ? ["/c", "start", "", workoutUrl] : [workoutUrl];
 
 		execFile(command, args, (error) => {
 			if (error) {

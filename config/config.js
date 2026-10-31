@@ -43,7 +43,10 @@ let config = {
 		},
 		{
 			module: "workout",
-			position: "top_bar"
+			position: "top_bar",
+			config: {
+				url: "https://www.youtube.com/watch?v=pNqrkGnkUWc"
+			}
 		},
 		{
 			module: "updatenotification",
