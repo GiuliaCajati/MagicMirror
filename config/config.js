@@ -60,9 +60,12 @@ let config = {
 		{
 			module: "calendar",
 			position: "top_left",
+			classes: "home-calendar-summary",
 			header: "Schedule",
 			config: {
 				maximumEntries: 5,
+				maximumNumberOfDays: 365,
+				broadcastPastEvents: true,
 				calendars: [
 					{
 						symbol: "calendar-check",
@@ -70,6 +73,11 @@ let config = {
 					}
 				]
 			}
+		},
+		{
+			module: "calendar-panel",
+			position: "top_left",
+			classes: "calendar-panel-module"
 		},
 		{
 			module: "compliments",

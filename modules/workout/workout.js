@@ -36,6 +36,7 @@ Module.register("workout", {
 			Log.error("Workout URL is missing from the workout module configuration");
 			return;
 		}
+		this.sendNotification("WORKOUT_PANEL_OPEN");
 
 		const overlay = document.createElement("div");
 		overlay.className = "workout-overlay";
@@ -114,6 +115,8 @@ Module.register("workout", {
 	notificationReceived (notification) {
 		if (notification === "START_WORKOUT") {
 			this.openOverlay();
+		} else if (notification === "CALENDAR_PANEL_OPEN") {
+			this.closeOverlay();
 		}
 	}
 });
