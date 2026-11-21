@@ -1,6 +1,7 @@
 Module.register("workout", {
 	overlay: null,
 	escapeHandler: null,
+	voiceListening: false,
 
 	getDom () {
 		const wrapper = document.createElement("div");
@@ -18,11 +19,14 @@ Module.register("workout", {
 		smileButton.textContent = ":)";
 		smileButton.addEventListener("click", () => this.openOverlay(this.config.smileUrl));
 
-		const hint = document.createElement("div");
-		hint.className = "workout-hint dimmed";
-		hint.textContent = "Say \"Start my workout\"";
+		wrapper.append(button, smileButton);
+		if (this.voiceListening) {
+			const hint = document.createElement("div");
+			hint.className = "workout-hint dimmed";
+			hint.textContent = "Say \"Start my workout\"";
+			wrapper.appendChild(hint);
+		}
 
-		wrapper.append(button, smileButton, hint);
 		return wrapper;
 	},
 
@@ -112,11 +116,14 @@ Module.register("workout", {
 		this.escapeHandler = null;
 	},
 
-	notificationReceived (notification) {
+	notificationReceived (notification, payload) {
 		if (notification === "START_WORKOUT") {
 			this.openOverlay();
-		} else if (notification === "CALENDAR_PANEL_OPEN") {
+		} else if (notification === "STOP_WORKOUT" || notification === "CALENDAR_PANEL_OPEN") {
 			this.closeOverlay();
+		} else if (notification === "VOICE_LISTENING" && this.voiceListening !== payload) {
+			this.voiceListening = payload;
+			this.updateDom();
 		}
 	}
 });

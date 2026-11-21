@@ -44,7 +44,9 @@ Module.register("calendar-panel", {
 				this.selectedEvent = this.events.find((event) => this.eventKey(event) === this.eventKey(this.selectedEvent)) || null;
 			}
 			if (this.panel?.isConnected) this.renderContent();
-		} else if (notification === "WORKOUT_PANEL_OPEN") {
+		} else if (notification === "OPEN_CALENDAR") {
+			this.openPanel();
+		} else if (notification === "CLOSE_CALENDAR" || notification === "WORKOUT_PANEL_OPEN") {
 			this.closePanel();
 		}
 	},

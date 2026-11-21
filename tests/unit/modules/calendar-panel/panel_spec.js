@@ -5,6 +5,7 @@ import CalendarPanelUtils from "../../../../modules/calendar-panel/calendar-util
 
 const calendarSource = readFileSync(new URL("../../../../modules/calendar-panel/calendar-panel.js", import.meta.url), "utf8");
 const workoutSource = readFileSync(new URL("../../../../modules/workout/workout.js", import.meta.url), "utf8");
+const voiceSource = readFileSync(new URL("../../../../modules/voice-commands/voice-commands.js", import.meta.url), "utf8");
 let dom;
 
 afterEach(() => {
@@ -144,5 +145,28 @@ describe("calendar panel interactions", () => {
 		expect(iframe.src).toBe("about:blank");
 		expect(document.querySelectorAll("#calendar-panel")).toHaveLength(1);
 		expect(document.querySelectorAll(".workout-overlay")).toHaveLength(0);
+	});
+
+	it("opens and closes both panels from voice notifications", () => {
+		const { calendar, workout, document, window } = setupModules();
+		const voice = registerModule(voiceSource, { document, window });
+		voice.sendNotification = (notification, payload) => {
+			calendar.notificationReceived(notification, payload);
+			workout.notificationReceived(notification, payload);
+		};
+		workout.updateDom = vi.fn();
+		expect(workout.getDom().querySelector(".workout-hint")).toBeNull();
+		voice.socketNotificationReceived("VOICE_LISTENING", true);
+		expect(workout.getDom().querySelector(".workout-hint")).not.toBeNull();
+
+		voice.socketNotificationReceived("VOICE_COMMAND", "OPEN_CALENDAR");
+		expect(document.querySelector("#calendar-panel")).not.toBeNull();
+		voice.socketNotificationReceived("VOICE_COMMAND", "CLOSE_CALENDAR");
+		expect(document.querySelector("#calendar-panel")).toBeNull();
+
+		voice.socketNotificationReceived("VOICE_COMMAND", "START_WORKOUT");
+		expect(document.querySelector(".workout-overlay")).not.toBeNull();
+		voice.socketNotificationReceived("VOICE_COMMAND", "STOP_WORKOUT");
+		expect(document.querySelector(".workout-overlay")).toBeNull();
 	});
 });

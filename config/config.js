@@ -42,6 +42,9 @@ let config = {
 			module: "alert",
 		},
 		{
+			module: "voice-commands"
+		},
+		{
 			module: "workout",
 			position: "top_bar",
 			config: {
