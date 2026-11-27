@@ -2,20 +2,19 @@ const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { createInterface } = require("node:readline/promises");
 const { parseArgs } = require("node:util");
+const { browserEnvironment } = require("../workout/browser-environment.js");
 const { authorizeGoogleCalendar } = require("./google-calendar-oauth.js");
 
-async function openChromium (url) {
-	if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) {
-		throw new Error("Run this command in a terminal on the Pi desktop so Chromium can open there.");
-	}
+async function openChromium (url, env) {
 	const args = ["--new-window", "--incognito", "--no-first-run"];
-	if (process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=wayland");
+	if (env.WAYLAND_DISPLAY) args.push("--ozone-platform=wayland");
 	args.push(url);
 	for (const executable of ["chromium", "chromium-browser"]) {
-		const browser = spawn(executable, args, { detached: true, stdio: "ignore" });
+		const browser = spawn(executable, args, { env, detached: true, stdio: "ignore" });
 		try {
 			await once(browser, "spawn");
 			browser.unref();
+			console.log("Look for Google sign-in on the Pi screen. Keep this terminal open.");
 			return;
 		} catch (error) {
 			if (error.code !== "ENOENT") throw new Error("Could not open Chromium on the Pi desktop.");
@@ -33,9 +32,13 @@ async function main () {
 		permission: { type: "string" }
 	} });
 	if (values.help) {
-		console.log("Run node --run calendar:authorize from a Pi desktop terminal for guided Google Calendar setup.");
+		console.log("Run node --run calendar:authorize on the Pi while its desktop is running. Chromium opens on the Pi screen.");
 		console.log("Optional arguments after -- are --project-id, --account, --calendar-id, and --permission owned|shared.");
 		return;
+	}
+	const env = browserEnvironment(process.env);
+	if (!env.WAYLAND_DISPLAY && !env.DISPLAY) {
+		throw new Error("No running Pi desktop was found. Log in on the Pi screen, then run this command again.");
 	}
 	const terminal = createInterface({ input: process.stdin, output: process.stdout });
 	let projectId;
@@ -51,7 +54,7 @@ async function main () {
 		terminal.close();
 	}
 	if (!projectId) throw new Error("Enter the project ID shown for MagicMirror in Google Cloud.");
-	const { name, role } = await authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission, openBrowser: openChromium });
+	const { name, role } = await authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission, openBrowser: (url) => openChromium(url, env) });
 	const access = role === "writerWithoutPrivateAccess" ? "write access to non-private events" : "write access";
 	console.log(`Google Calendar authorized ${access} for ${JSON.stringify(name)}. Restart MagicMirror using your usual launcher.`);
 }

@@ -1,10 +1,10 @@
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { readdirSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { focusDictationFieldScript, readGoogleSearchFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
+const { browserEnvironment } = require("./browser-environment.js");
 const { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
@@ -123,20 +123,6 @@ function showBrowserTimer (endsAt) {
 	};
 	timer.tick = setInterval(update, 250);
 	update();
-}
-
-function browserEnvironment (inherited) {
-	const env = { ...inherited };
-	env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
-	if (!env.WAYLAND_DISPLAY && !env.DISPLAY) {
-		try {
-			const sockets = readdirSync(env.XDG_RUNTIME_DIR, { withFileTypes: true });
-			env.WAYLAND_DISPLAY = sockets.find((entry) => entry.isSocket() && /^wayland-\d+$/.test(entry.name))?.name;
-		} catch {
-			// Chromium can report the display error if the desktop session is unavailable.
-		}
-	}
-	return env;
 }
 
 class ChromiumSession {
