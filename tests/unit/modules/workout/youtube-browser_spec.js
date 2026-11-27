@@ -129,6 +129,29 @@ describe("public YouTube Chromium launcher", () => {
 		await browser.close();
 	});
 
+	it("shows a transient listening status in the managed tab", async () => {
+		const requests = [];
+		const badge = { style: {}, setAttribute: vi.fn(), remove: vi.fn() };
+		const setTimeout = vi.fn();
+		const evaluate = (expression) => runInNewContext(expression, {
+			location: { origin: "https://www.youtube.com" },
+			document: {
+				getElementById: () => null,
+				createElement: () => badge,
+				body: { appendChild: vi.fn() }
+			},
+			setTimeout
+		});
+		const browser = new YouTubeBrowser({ launch: () => makeChromium(homePage, requests, evaluate), home, env });
+		await browser.open();
+		await browser.showVoiceStatus("search");
+		expect(badge.textContent).toBe("Say your search");
+		expect(setTimeout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 7500);
+		setTimeout.mock.calls[0][0]();
+		expect(badge.remove).toHaveBeenCalledTimes(1);
+		await browser.close();
+	});
+
 	it("falls back to chromium-browser if the chromium executable is absent", async () => {
 		const missing = new EventEmitter();
 		missing.stdio = [null, null, null, new PassThrough(), new PassThrough()];

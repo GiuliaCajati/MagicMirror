@@ -25,6 +25,45 @@ function submitYouTubeForm (query) {
 	return true;
 }
 
+function showYouTubeVoiceStatus (state) {
+	if (location.origin !== "https://www.youtube.com") return;
+	const labels = {
+		listening: "Listening…",
+		search: "Say your search",
+		command: "Say a command",
+		heard: "Heard"
+	};
+	let badge = document.getElementById("magicmirror-voice-status");
+	if (badge) clearTimeout(badge.hideTimer);
+	const label = labels[state];
+	if (!label) {
+		badge?.remove();
+		return;
+	}
+	if (!badge) {
+		badge = document.createElement("div");
+		badge.id = "magicmirror-voice-status";
+		badge.setAttribute("role", "status");
+		Object.assign(badge.style, {
+			position: "fixed",
+			top: "16px",
+			left: "50%",
+			transform: "translateX(-50%)",
+			zIndex: "2147483647",
+			pointerEvents: "none",
+			background: "#161616",
+			color: "#ffffff",
+			border: "1px solid #666666",
+			borderRadius: "8px",
+			padding: "8px 14px",
+			font: "600 16px system-ui"
+		});
+		document.body.appendChild(badge);
+	}
+	badge.textContent = label;
+	badge.hideTimer = setTimeout(() => badge.remove(), state === "heard" ? 5000 : 7500);
+}
+
 function browserEnvironment (inherited) {
 	const env = { ...inherited };
 	env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
@@ -126,12 +165,18 @@ class ChromiumSession {
 		const { targetId } = target;
 		await this.send("Target.activateTarget", { targetId });
 		if (target.url === url) return;
-		const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
-		try {
+		await this.withPageSession(targetId, async (sessionId) => {
 			const query = new URL(url).searchParams.get("search_query");
 			if (query && await this.submitSearch(query, sessionId).catch(() => false)) return;
 			const { errorText } = await this.send("Page.navigate", { url }, sessionId);
 			if (errorText) throw new Error(errorText);
+		});
+	}
+
+	async withPageSession (targetId, callback) {
+		const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
+		try {
+			return await callback(sessionId);
 		} finally {
 			if (!this.closed) await this.send("Target.detachFromTarget", { sessionId });
 		}
@@ -229,6 +274,21 @@ class YouTubeBrowser {
 		if (!launching) return;
 		const session = await launching;
 		return this.navigate(launching, session, youtubePage(query).href);
+	}
+
+	async showVoiceStatus (state) {
+		const launching = this.current;
+		if (!launching) return;
+		const update = Symbol();
+		this.voiceStatusUpdate = update;
+		const session = await launching;
+		if (launching !== this.current || session.closed || !session.targetId) return;
+		await session.withPageSession(session.targetId, (sessionId) => {
+			if (this.voiceStatusUpdate !== update || launching !== this.current) return;
+			return session.send("Runtime.evaluate", {
+				expression: `(${showYouTubeVoiceStatus.toString()})(${JSON.stringify(state)})`
+			}, sessionId);
+		});
 	}
 
 	navigate (launching, session, url) {

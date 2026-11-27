@@ -11,6 +11,7 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 SAMPLE_RATE = 16000
 BYTES_PER_SECOND = SAMPLE_RATE * 2
 CHUNK_BYTES = 3200  # 100 ms of 16-bit mono audio.
+PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
 YOUTUBE_SEARCH_PROMPTS = {"search", "search for"}
 
@@ -42,6 +43,8 @@ class CommandRecognizer:
         self.total_bytes = 0
         self.followup_until = 0
         self.search_followup = False
+        self.next_preview = 0
+        self.last_preview = None
 
     def accept(self, chunk):
         self.total_bytes += len(chunk)
@@ -49,8 +52,9 @@ class CommandRecognizer:
         # Use the open decoder's endpoint for both results. The command grammar
         # can otherwise see a pause in the middle of words outside its vocabulary.
         if not self.dictation.AcceptWaveform(chunk):
-            return None
+            return self.preview()
 
+        self.last_preview = None
         result = json.loads(self.commands.Result())
         free = json.loads(self.dictation.Result())
         free_words = free.get("result", [])
@@ -90,6 +94,7 @@ class CommandRecognizer:
             self.followup_until = self.total_bytes + FOLLOWUP_SECONDS * BYTES_PER_SECOND
             self.search_followup = search_prompt
             result["dictation"] = ""
+            result["awaiting"] = "search" if search_prompt else "command"
             return result
 
         result["dictation"] = request
@@ -100,6 +105,28 @@ class CommandRecognizer:
             self.followup_until = 0
             self.search_followup = False
         return result
+
+    def preview(self):
+        if self.total_bytes < self.next_preview:
+            return None
+        self.next_preview = self.total_bytes + PREVIEW_INTERVAL
+        words = json.loads(self.dictation.PartialResult()).get("partial", "").split()
+        if " ".join(words[:2]) in self.wake_phrases:
+            words = words[2:]
+        elif self.total_bytes > self.followup_until:
+            command = json.loads(self.commands.PartialResult()).get("partial", "").split()
+            if " ".join(command[:2]) not in self.wake_phrases:
+                return None
+            if len(words) <= 2:
+                words = []
+        elif not words:
+            return None
+
+        text = " ".join(words)
+        if text == self.last_preview:
+            return None
+        self.last_preview = text
+        return {"preview": text}
 
     def has_wake(self, words):
         return (
@@ -129,7 +156,7 @@ def main(model_path, dictation_path, grammar, wake_phrases):
             print(json.dumps({"listening": True}), flush=True)
         while audio:
             result = recognizer.accept(audio)
-            if result and (result.get("text") or result.get("dictation")):
+            if result and ("preview" in result or result.get("text") or "dictation" in result):
                 print(json.dumps(result), flush=True)
             audio = recorder.stdout.read(CHUNK_BYTES)
     finally:

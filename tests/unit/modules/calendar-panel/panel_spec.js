@@ -181,6 +181,26 @@ describe("calendar panel interactions", () => {
 		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
 	});
 
+	it("shows a live transcript as text and clears the final words after five seconds", () => {
+		const { document, window } = setupModules();
+		const voice = registerModule(voiceSource, { document, window });
+		const timeout = vi.spyOn(window, "setTimeout").mockReturnValue(1);
+		voice.socketNotificationReceived("VOICE_FEEDBACK", { state: "listening", text: "<beginner>" });
+		const feedback = document.querySelector(".voice-feedback");
+		expect(feedback.textContent).toContain("Listening…");
+		expect(feedback.textContent).toContain("<beginner>");
+		expect(feedback.querySelector("beginner")).toBeNull();
+		voice.socketNotificationReceived("VOICE_FEEDBACK", { state: "search", text: "" });
+		expect(feedback.textContent).toBe("Say your search");
+		voice.socketNotificationReceived("VOICE_FEEDBACK", { state: "heard", text: "beginner Pilates" });
+		expect(feedback.textContent).toBe("Heardbeginner Pilates");
+		expect(feedback.hidden).toBe(false);
+		expect(timeout).toHaveBeenLastCalledWith(expect.any(Function), 5000);
+		timeout.mock.calls.at(-1)[0]();
+		expect(feedback.hidden).toBe(true);
+		expect(feedback.textContent).toBe("Heard");
+	});
+
 	it("targets the current YouTube iframe with transport, seek, and volume commands", async () => {
 		const { workout, window, document } = setupModules();
 		const player = {

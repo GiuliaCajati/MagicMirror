@@ -47,6 +47,8 @@ The workout panel's **Open YouTube** button uses the same window as the voice co
 
 With YouTube open, say **“Hey Magic, search for”** and then say the title on its own within seven seconds. You can also say the whole request together. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay.
 
+After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. If Chromium is in front, the public YouTube tab shows the listening status. The submitted search appears in YouTube’s own search box.
+
 Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
 
 The existing `url` and `smileUrl` settings supply the default and smile workouts. To add spoken names, add a `savedWorkouts` object to the workout module's config. Set each property to an existing YouTube video or playlist URL. For example, setting a property named `morning Pilates` makes it available with “Hey Magic, play my morning Pilates.”

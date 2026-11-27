@@ -38,9 +38,7 @@ module.exports = NodeHelper.create({
 		const output = createInterface({ input: recognizer.stdout, crlfDelay: Infinity });
 		output.on("line", (line) => {
 			if (this.stopping) return;
-			const utterance = JSON.parse(line);
-			if (utterance.listening) this.setListening(true);
-			else this.handleUtterance(utterance).catch((error) => Log.warn(`Voice command failed: ${error.message}`));
+			this.handleRecognition(JSON.parse(line)).catch((error) => Log.warn(`Voice command failed: ${error.message}`));
 		});
 		const errors = createInterface({ input: recognizer.stderr, crlfDelay: Infinity });
 		errors.on("line", (line) => Log.warn(`Voice commands: ${line}`));
@@ -53,6 +51,30 @@ module.exports = NodeHelper.create({
 				this.retryTimer = setTimeout(() => this.startRecognizer(), RETRY_DELAY);
 			}
 		});
+	},
+
+	async handleRecognition (utterance) {
+		if (utterance.listening) {
+			this.setListening(true);
+			return;
+		}
+		if (typeof utterance.preview === "string") {
+			this.showFeedback("listening", utterance.preview);
+			return;
+		}
+		if (utterance.awaiting === "search") this.showFeedback("search");
+		else if (utterance.awaiting === "command") this.showFeedback("command");
+		else if (utterance.dictation) this.showFeedback("heard", utterance.dictation);
+		else if (this.feedbackState === "listening") this.showFeedback("clear");
+		await this.handleUtterance(utterance);
+	},
+
+	showFeedback (state, text = "") {
+		this.sendSocketNotification("VOICE_FEEDBACK", { state, text });
+		if (state !== "listening" || this.feedbackState !== state) {
+			publicYouTube.showVoiceStatus(state).catch(() => {});
+		}
+		this.feedbackState = state;
 	},
 
 	async handleUtterance (utterance) {
@@ -128,7 +150,10 @@ module.exports = NodeHelper.create({
 	setListening (listening) {
 		if (this.listening === listening) return;
 		this.listening = listening;
-		if (!this.stopping) this.sendSocketNotification("VOICE_LISTENING", listening);
+		if (!this.stopping) {
+			this.sendSocketNotification("VOICE_LISTENING", listening);
+			if (!listening) this.showFeedback("clear");
+		}
 	},
 
 	socketNotificationReceived (notification) {

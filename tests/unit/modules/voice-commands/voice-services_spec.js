@@ -22,7 +22,8 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const publicYouTube = {
 		open: vi.fn().mockResolvedValue(undefined),
 		close: vi.fn().mockResolvedValue(undefined),
-		search: vi.fn().mockResolvedValue(undefined)
+		search: vi.fn().mockResolvedValue(undefined),
+		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
 	const imports = {
 		node_helper: { create: (definition) => definition },
@@ -40,6 +41,28 @@ function setupHelper (runtime = process, dependencies = {}) {
 }
 
 describe("voice command services", () => {
+	it("publishes wake-addressed feedback locally and sends only the indicator to YouTube", async () => {
+		const helper = setupHelper();
+		await helper.handleRecognition({ text: "talking in the background" });
+		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+		const runCommand = vi.spyOn(helper, "handleUtterance");
+		await helper.handleRecognition({ preview: "" });
+		await helper.handleRecognition({ preview: "search for" });
+		expect(runCommand).not.toHaveBeenCalled();
+		await helper.handleRecognition({ dictation: "", awaiting: "search" });
+		await helper.handleRecognition({ preview: "beginner Pilates" });
+		await helper.handleRecognition({ dictation: "beginner Pilates", searchContinuation: true });
+		expect(helper.sendSocketNotification.mock.calls).toEqual([
+			["VOICE_FEEDBACK", { state: "listening", text: "" }],
+			["VOICE_FEEDBACK", { state: "listening", text: "search for" }],
+			["VOICE_FEEDBACK", { state: "search", text: "" }],
+			["VOICE_FEEDBACK", { state: "listening", text: "beginner Pilates" }],
+			["VOICE_FEEDBACK", { state: "heard", text: "beginner Pilates" }]
+		]);
+		expect(helper.publicYouTube.showVoiceStatus.mock.calls).toEqual([["listening"], ["search"], ["listening"], ["heard"]]);
+		expect(helper.publicYouTube.search).toHaveBeenCalledExactlyOnceWith("beginner Pilates");
+	});
+
 	it("relaunches the Electron desktop once when restart is repeated", async () => {
 		const app = { relaunch: vi.fn(), quit: vi.fn() };
 		const runtime = { platform: "linux", versions: { electron: "42" }, env: {} };
