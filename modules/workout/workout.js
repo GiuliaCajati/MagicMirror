@@ -241,13 +241,59 @@ Module.register("workout", {
 		}
 	},
 
-	changeVolume (amount) {
+	changeVolume (action, payload) {
+		const requestId = payload?.requestId;
+		const value = payload?.value ?? payload;
+		const report = (state) => {
+			if (requestId) this.sendNotification("WORKOUT_VOLUME_REPORT", { requestId, ...state });
+		};
+		if (this.publicYouTube) {
+			if (value === undefined) window.mmWorkoutYouTube.control(action);
+			else window.mmWorkoutYouTube.control(action, value);
+			report();
+			return;
+		}
+		const playback = this.playback;
+		if (!playback || (requestId && !playback.ready)) {
+			report();
+			return;
+		}
 		this.controlPlayback((player) => {
 			const volume = player.getVolume();
-			if (!Number.isFinite(volume)) return;
-			player.setVolume(Math.min(100, Math.max(0, volume + amount)));
-			if (amount > 0 && player.isMuted()) player.unMute();
-		}, amount > 0 ? "volume-up" : "volume-down");
+			if (!Number.isFinite(volume)) return report();
+			const muted = player.isMuted();
+			if (action === "volume-status") return report({ volume, muted, changed: false });
+			let targetVolume = volume;
+			let targetMuted = muted;
+			const step = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 10;
+			switch (action) {
+				case "volume-up": targetVolume += step; targetMuted = false; break;
+				case "volume-down": targetVolume -= step; break;
+				case "volume-set":
+					if (!Number.isFinite(value)) return report();
+					targetVolume = value;
+					if (value > 0) targetMuted = false;
+					break;
+				case "mute": targetMuted = true; break;
+				case "unmute": targetMuted = false; break;
+			}
+			targetVolume = Math.min(100, Math.max(0, Math.round(targetVolume)));
+			if (targetVolume !== volume) player.setVolume(targetVolume);
+			if (targetMuted !== muted) {
+				if (targetMuted) player.mute();
+				else player.unMute();
+			}
+			if (!requestId) return;
+			const verify = (remaining) => {
+				if (this.playback !== playback) return report();
+				if (player.getVolume() === targetVolume && player.isMuted() === targetMuted) {
+					return report({ volume: targetVolume, muted: targetMuted, changed: targetVolume !== volume || targetMuted !== muted });
+				}
+				if (!remaining) return report();
+				window.setTimeout(() => verify(remaining - 1), 150);
+			};
+			verify(6);
+		});
 	},
 
 	seekBy (seconds) {
@@ -330,8 +376,12 @@ Module.register("workout", {
 			case "CALENDAR_PANEL_OPEN": this.closeOverlay(); break;
 			case "PAUSE_WORKOUT": this.controlPlayback((player) => player.pauseVideo(), "pause"); break;
 			case "RESUME_WORKOUT": this.controlPlayback((player) => player.playVideo(), "play"); break;
-			case "WORKOUT_VOLUME_UP": this.changeVolume(10); break;
-			case "WORKOUT_VOLUME_DOWN": this.changeVolume(-10); break;
+			case "WORKOUT_VOLUME_UP": this.changeVolume("volume-up", payload); break;
+			case "WORKOUT_VOLUME_DOWN": this.changeVolume("volume-down", payload); break;
+			case "WORKOUT_VOLUME_SET": this.changeVolume("volume-set", payload); break;
+			case "WORKOUT_MUTE": this.changeVolume("mute", payload); break;
+			case "WORKOUT_UNMUTE": this.changeVolume("unmute", payload); break;
+			case "WORKOUT_VOLUME_STATUS": this.changeVolume("volume-status", payload); break;
 			case "REWIND_WORKOUT": this.seekBy(-30); break;
 			case "ADVANCE_WORKOUT": this.seekBy(30); break;
 			case "PLAY_SAVED_WORKOUT": this.playSavedWorkout(payload); break;

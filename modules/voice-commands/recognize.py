@@ -17,7 +17,7 @@ DEFAULT_MIC_GAIN = 1.0
 MAX_PCM_SAMPLE = 32767
 PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
-DIALOGUE_SECONDS = 14
+DIALOGUE_SECONDS = 20
 ASSISTANT_SECONDS = 20
 
 
@@ -73,6 +73,7 @@ class CommandRecognizer:
         self.total_bytes = 0
         self.followup_until = 0
         self.dialogue_followup = False
+        self.commands_only = False
         self.assistant_until = 0
         self.next_preview = 0
         self.last_preview = None
@@ -142,9 +143,10 @@ class CommandRecognizer:
         result["dictationWords"] = request_words
         if not addressed and self.dialogue_followup and request:
             result["dialogueContinuation"] = True
-        if addressed or request_words:
+        if addressed or (request_words and not self.commands_only):
             self.followup_until = 0
             self.dialogue_followup = False
+            self.commands_only = False
         return result
 
     def preview(self):
@@ -157,6 +159,8 @@ class CommandRecognizer:
                 return None
         elif " ".join(words[:2]) in self.wake_phrases:
             words = words[2:]
+        elif self.commands_only:
+            return None
         elif self.total_bytes > self.followup_until:
             command = json.loads(self.commands.PartialResult()).get("partial", "").split()
             if " ".join(command[:2]) not in self.wake_phrases:
@@ -175,8 +179,9 @@ class CommandRecognizer:
     def set_mode(self, mode):
         self.commands.Reset()
         self.dictation.Reset()
-        self.followup_until = self.total_bytes + DIALOGUE_SECONDS * BYTES_PER_SECOND if mode == "F" else 0
-        self.dialogue_followup = mode == "F"
+        self.dialogue_followup = mode in {"F", "C"}
+        self.followup_until = self.total_bytes + DIALOGUE_SECONDS * BYTES_PER_SECOND if self.dialogue_followup else 0
+        self.commands_only = mode == "C"
         self.last_preview = None
         self.assistant_until = self.total_bytes + ASSISTANT_SECONDS * BYTES_PER_SECOND if mode == "Q" else 0
 
@@ -223,7 +228,7 @@ def main(model_path, dictation_path, grammar, wake_phrases):
             if not started:
                 print(json.dumps({"listening": True}), flush=True)
                 started = True
-            # Q captures an assistant question, F a local answer, and M discards mic frames.
+            # Q captures an assistant question, F a local answer, C local commands, and M discards mic frames.
             if select.select([sys.stdin], [], [], 0)[0]:
                 controls = os.read(sys.stdin.fileno(), 4096)
                 if not controls:

@@ -3,11 +3,12 @@ const { existsSync, readFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const moment = require("moment-timezone");
-const { addDays, eventTimeForDay, eventsForDay } = require("./calendar-utils.js");
+const { dayKey, eventsForDay, startOfDay } = require("./calendar-utils.js");
 const { choiceNumber, normalizeSpeech, spokenNumber } = require("../voice-commands/command-matcher.js");
 
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
-const dayPattern = new RegExp(`\\b(?:on )?(today|tomorrow|(?:(?:this|next) )?(?:${weekdays.join("|")}))$`, "i");
+const dayPattern = new RegExp(`\\b(?:on )?(today|tomorrow|(?:the )?day after tomorrow|(?:(?:this|next) )?(?:${weekdays.join("|")}))$`, "i");
+const affirmations = new Set(["yes", "confirm", "yes please", "go ahead", "that s right", "that is right", "yes that s right"]);
 const keyPath = join(homedir(), ".config", "magicmirror", "calendar-service-account.json");
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const scope = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendars.readonly";
@@ -91,20 +92,38 @@ async function openGoogleCalendar (signal) {
 }
 
 function parseDay (value, zone, now = Date.now()) {
-	const day = moment.tz(now, zone).startOf("day");
+	const day = (zone ? moment.tz(now, zone) : moment(now)).startOf("day");
 	const phrase = normalizeSpeech(value).replace(/^on /, "");
 	if (phrase === "today") return day;
 	if (phrase === "tomorrow") return day.add(1, "day");
+	if (phrase.endsWith("day after tomorrow")) return day.add(2, "days");
 	const weekday = weekdays.indexOf(phrase.replace(/^(?:this|next) /, ""));
 	if (weekday < 0) return null;
 	const offset = (weekday - day.day() + 7) % 7;
 	return day.add(offset || (phrase.startsWith("next ") ? 7 : 0), "day");
 }
 
+function calendarDayRequest (value) {
+	const phrase = normalizeSpeech(value)
+		.replace(/^whats /, "what s ")
+		.replace(/^(?:what(?: s| is)? on(?: (?:my|the) calendar)?|what do i have|do i have anything(?: on)?|anything on|am i free(?: on)?|(?:what|how) about|(?:show|read) (?:me )?(?:(?:my|the) )?(?:calendar|schedule)(?: for)?|(?:calendar|schedule|events)(?: for)?) /, "")
+		.replace(/ (?:on (?:my|the) calendar|please)$/, "");
+	const day = phrase.match(dayPattern);
+	return day?.index === 0 ? day[1] : null;
+}
+
+function parseMeridiem (period) {
+	const text = normalizeSpeech(period).replace(/^the /, "").replace(/ one$/, "");
+	if (["am", "a m", "morning", "in the morning", "this morning"].includes(text)) return "a";
+	if (["pm", "p m", "afternoon", "evening", "night", "tonight", "in the afternoon", "in the evening", "at night", "this afternoon", "this evening"].includes(text)) return "p";
+	return null;
+}
+
 function parseTime (value) {
-	const raw = value.trim().match(/^(.*?)(?:\s*([ap])\s*\.?\s*m\.?)?$/i);
-	const meridiem = raw[2]?.toLowerCase();
-	const text = normalizeSpeech(raw[1]);
+	const raw = normalizeSpeech(value).replace(/^(?:the one )?(?:at|around|about) /, "");
+	const period = raw.match(/([ap] ?m|(?: in the| this)? (?:morning|afternoon|evening)| at night| tonight)$/);
+	const meridiem = period && parseMeridiem(period[0]);
+	const text = (period ? raw.slice(0, period.index) : raw).trim().replace(/ o clock$/, "");
 	if (text === "noon" || text === "midnight") return { hour: text === "noon" ? 12 : 0, minute: 0, meridiem: "24h" };
 	let hour = spokenNumber(text);
 	let minute = 0;
@@ -118,17 +137,22 @@ function parseTime (value) {
 }
 
 function splitEventRequest (request, zone) {
-	let title = request.trim();
+	let title = request.trim().replace(/[,.!?]+$/, "").replace(/\s+(?:please|instead)$/i, "").trim();
 	let time;
-	const at = title.match(/\bat ((?!.*\bat ).+)$/i);
-	if (at) {
-		const suffix = at[1].match(dayPattern);
-		time = parseTime(suffix ? at[1].slice(0, suffix.index).trim() : at[1]);
-		if (time) title = title.slice(0, at.index).trim() + (suffix ? ` ${suffix[0]}` : "");
+	const timeMarkers = [...title.matchAll(/\b(?:at|around) /gi)].reverse();
+	for (const at of timeMarkers) {
+		const value = title.slice(at.index + at[0].length);
+		const suffix = value.match(dayPattern);
+		time = parseTime(suffix ? value.slice(0, suffix.index).trim() : value);
+		const before = title.slice(0, at.index).trim();
+		if (time || before.match(dayPattern)) {
+			title = before + (suffix ? ` ${suffix[0]}` : "");
+			break;
+		}
 	}
 	const match = title.match(dayPattern);
 	return {
-		title: (match ? title.slice(0, match.index) : title).trim(),
+		title: (match ? title.slice(0, match.index) : title).replace(/^(?:called|named|titled)\s+/i, "").trim(),
 		day: match ? parseDay(match[1], zone) : null,
 		time
 	};
@@ -163,10 +187,17 @@ async function editEvent (action, value, { ask, reply, commit, refresh }, signal
 	if (!calendar) return reply("Calendar editing is off. Set up a writable Google calendar first.", signal);
 	const adding = action === "ADD_EVENT";
 
-	const confirm = (label, operation, currentSignal) => ask(label, async (answer, activeSignal) => {
+	const confirming = adding ? /^(?:yes )?save(?: it| the event)?$/ : /^(?:yes )?(?:remove|delete)(?: it| the event| that one)?$/;
+	const confirm = (label, operation, draft, retry, currentSignal, hint = "") => ask(hint ? `${hint} ${label}` : label, async (answer, activeSignal) => {
 		const phrase = normalizeSpeech(answer);
-		if (["no", "no thanks"].includes(phrase)) return reply("Cancelled.", activeSignal);
-		if (!["yes", "confirm", "yes please", "go ahead"].includes(phrase)) return confirm(label, operation, activeSignal);
+		if (/^(?:no(?: thank(?:s| you))?|never mind|don t (?:save|remove|delete)(?: it| the event| that one)?)$/.test(phrase)) {
+			return reply("Cancelled.", activeSignal);
+		}
+		if (!affirmations.has(phrase) && !confirming.test(phrase)) {
+			const revised = correctDraft(answer, draft, activeSignal);
+			if (revised) return revised;
+			return confirm(label, operation, draft, retry, activeSignal, `Say yes to ${adding ? "save" : "remove"} it, or tell me what to change.`);
+		}
 		if (activeSignal.aborted) return;
 		try {
 			await commit(operation);
@@ -174,68 +205,117 @@ async function editEvent (action, value, { ask, reply, commit, refresh }, signal
 			return reply("I couldn’t confirm the change. Check Google Calendar.", activeSignal);
 		}
 		refresh();
-		return reply(adding ? "Event saved." : "Event removed.", activeSignal);
-	}, currentSignal);
+		return reply(adding ? "Event saved." : "Event removed.", activeSignal, true);
+	}, currentSignal, retry);
 
-	const remove = (event, activeSignal) => confirm(
+	const remove = (event, draft, retry, activeSignal) => confirm(
 		`Remove ${eventLabel(event, calendar.zone)} from ${calendar.name}?`,
 		() => calendar.remove(event),
+		draft,
+		retry,
 		activeSignal
 	);
-	const choose = (events, activeSignal) => {
+	const choose = (events, draft, activeSignal) => {
 		const labels = events.map((event, index) => `${index + 1}, ${eventLabel(event, calendar.zone)}${event.location ? `, ${event.location}` : ""}`);
-		return ask(`Which one? ${labels.join(". ")}.`, (answer, nextSignal) => {
+		const retry = (nextSignal) => choose(events, draft, nextSignal);
+		return ask(`Which one? ${labels.join(". ")}.`, async (answer, nextSignal) => {
 			const event = events[choiceNumber(answer) - 1];
-			return event ? remove(event, nextSignal) : choose(events, nextSignal);
+			if (event) return remove(event, draft, retry, nextSignal);
+			const time = parseTime(answer);
+			const period = parseMeridiem(answer);
+			const narrowed = time ? matchingEvents(events, draft.title, time, calendar.zone) : period
+				? events.filter(({ start }) => start?.dateTime && (moment.tz(start.dateTime, calendar.zone).hours() < 12 ? "a" : "p") === period)
+				: [];
+			if (narrowed.length === 1) return remove(narrowed[0], draft, retry, nextSignal);
+			if (narrowed.length > 1 && narrowed.length < events.length) return choose(narrowed, draft, nextSignal);
+			return retry(nextSignal);
 		}, activeSignal);
 	};
 
-	const details = async ({ title, day, time }, activeSignal) => {
-		if (!title) return ask("What is the event called?", (answer, nextSignal) => details({ title: answer, day, time }, nextSignal), activeSignal);
-		if (!day) return ask("What day?", (answer, nextSignal) => details({ title, day: parseDay(answer, calendar.zone), time }, nextSignal), activeSignal);
+	const askDetails = async (field, draft, activeSignal, question) => {
+		return ask(question ?? { title: "What is the event called?", day: "What day?", time: "What time?" }[field], (answer, nextSignal) => {
+			const update = splitEventRequest(answer, calendar.zone);
+			return details({
+				title: field === "title" ? update.title : draft.title,
+				day: update.day ?? (field === "day" ? null : draft.day),
+				time: update.time ?? (field === "time" ? parseTime(answer) : draft.time)
+			}, nextSignal);
+		}, activeSignal);
+	};
+
+	const correctDraft = (answer, draft, activeSignal) => {
+		const request = answer.replace(/^(?:(?:no|actually|wait)[, ]+)+/i, "").replace(/\s+instead[.!?]*$/i, "").trim();
+		const change = request.match(/^(?:change|correct) (?:the )?(name|title|date|day|time)[.!?]*$/i);
+		if (change) {
+			const field = { name: "title", title: "title", date: "day", day: "day", time: "time" }[change[1].toLowerCase()];
+			return askDetails(field, draft, activeSignal);
+		}
+		const renamed = request.match(/^(?:call it|(?:change (?:the )?)?(?:title|name) to) (.+)$/i);
+		if (renamed) return details({ ...draft, title: renamed[1].trim() }, activeSignal);
+		const updateRequest = request.replace(/^(?:make it|move it to|change (?:the )?(?:day|date|time) to|set it for) /i, "");
+		const { day, time } = splitEventRequest(updateRequest, calendar.zone);
+		const updatedTime = time ?? parseTime(updateRequest);
+		if (day || updatedTime) return details({ ...draft, day: day ?? draft.day, time: updatedTime ?? draft.time }, activeSignal);
+		return null;
+	};
+
+	const details = async (draft, activeSignal) => {
+		const { title, day, time } = draft;
+		if (!normalizeSpeech(title)) return askDetails("title", draft, activeSignal);
+		if (!day) return askDetails("day", draft, activeSignal);
 		if (adding) {
-			if (!time) return ask("What time?", (answer, nextSignal) => details({ title, day, time: parseTime(answer) }, nextSignal), activeSignal);
+			if (!time) return askDetails("time", draft, activeSignal);
 			if (!time.meridiem) return ask("A.M. or P.M.?", (answer, nextSignal) => {
-				const meridiem = normalizeSpeech(answer).replaceAll(" ", "");
-				const clarified = ["am", "pm"].includes(meridiem) ? { ...time, meridiem: meridiem[0] } : parseTime(answer) ?? time;
-				return details({ title, day, time: clarified }, nextSignal);
+				const meridiem = parseMeridiem(answer);
+				if (meridiem) return details({ ...draft, time: { ...time, meridiem } }, nextSignal);
+				return correctDraft(answer, draft, nextSignal) ?? details(draft, nextSignal);
 			}, activeSignal);
 			const hour = hoursFor(time)[0];
 			const start = day.clone().hours(hour).minutes(time.minute);
-			if (start.hours() !== hour) return ask("That time is skipped by the clock change. What time?", (answer, nextSignal) => details({ title, day, time: parseTime(answer) }, nextSignal), activeSignal);
+			if (start.hours() !== hour) return askDetails("time", draft, activeSignal, "That time is skipped by the clock change. What time?");
 			return confirm(`Save ${title} on ${calendar.name}, ${start.format("dddd, MMMM D, [at] h:mm A")}, for one hour?`,
-				() => calendar.add(title, start), activeSignal);
+				() => calendar.add(title, start), draft, (nextSignal) => askDetails("time", draft, nextSignal), activeSignal);
 		}
 
 		const matches = matchingEvents(await calendar.list(day, activeSignal), title, time, calendar.zone);
 		if (activeSignal.aborted) return;
-		if (!matches.length) return reply(`I found no matching event on ${calendar.name}.`, activeSignal);
-		if (matches.length === 1) return remove(matches[0], activeSignal);
-		if (matches.length <= 4) return choose(matches, activeSignal);
-		return ask("I found several matches. What time is the event?", (answer, nextSignal) => {
-			const chosenTime = parseTime(answer);
-			return details({ title, day, time: chosenTime }, nextSignal);
-		}, activeSignal);
+		if (!matches.length) {
+			const retry = (nextSignal) => askDetails("day", draft, nextSignal);
+			return ask(`I found no match on ${calendar.name}. Say another day or tell me what to change.`,
+				(answer, nextSignal) => correctDraft(answer, draft, nextSignal) ?? retry(nextSignal), activeSignal, retry);
+		}
+		if (matches.length === 1) return remove(matches[0], draft, (nextSignal) => askDetails("day", draft, nextSignal), activeSignal);
+		if (matches.length <= 4) return choose(matches, draft, activeSignal);
+		return askDetails("time", draft, activeSignal, "I found several matches. What time is the event?");
 	};
 	return details(splitEventRequest(value, calendar.zone), signal);
 }
 
-function calendarAnswer (events, tomorrow, now = new Date()) {
+function calendarAnswer (events, target = "next", now = new Date()) {
 	if (!events) return "The calendar is still loading.";
-	const timeLabel = (event, day) => eventTimeForDay(event, day, "en-US");
-	if (!tomorrow) {
+	const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+	const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
+	const eventLabelForDay = (event, day) => {
+		if (event.fullDay) return `${event.title}, all day`;
+		if (event.start < startOfDay(day).getTime()) return `${event.title} continues`;
+		return `${event.title} at ${timeFormat.format(event.start)}`;
+	};
+	if (!target || target === "next") {
 		const next = events.find(({ start }) => start >= now.getTime());
 		if (!next) return "No upcoming events are on the calendar.";
 		const day = new Date(next.start);
-		const date = day.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-		return `Next is ${next.title}, ${date}, ${timeLabel(next, day)}.`;
+		const date = dayKey(day) === dayKey(now) ? "today" : dateFormat.format(day);
+		return `Next is ${eventLabelForDay(next, day)}, ${date}.`;
 	}
-	const day = addDays(now, 1);
+	const requested = target === true ? "tomorrow" : calendarDayRequest(target);
+	if (!requested) return "Which day should I check?";
+	const day = parseDay(requested, null, now.getTime()).toDate();
+	const when = ["today", "tomorrow"].includes(requested) ? requested : dateFormat.format(day);
 	const scheduled = eventsForDay(events, day);
-	if (!scheduled.length) return "There are no events tomorrow.";
-	const titles = scheduled.slice(0, 3).map((event) => `${event.title}, ${timeLabel(event, day)}`);
-	if (scheduled.length > 3) titles.push(`and ${scheduled.length - 3} more`);
-	return `Tomorrow, ${titles.join(". ")}.`;
+	if (!scheduled.length) return `There are no events ${when}.`;
+	const titles = scheduled.slice(0, 3).map((event) => eventLabelForDay(event, day));
+	if (scheduled.length > 3) titles.push(`There are ${scheduled.length - 3} more`);
+	return `${when[0].toUpperCase() + when.slice(1)}, ${titles.join(". ")}.`;
 }
 
-module.exports = { calendarAnswer, calendarEditingConfigured, editEvent };
+module.exports = { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent };

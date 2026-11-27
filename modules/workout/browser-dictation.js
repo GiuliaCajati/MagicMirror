@@ -6,7 +6,7 @@ const primaryFields = {
 };
 
 // Keep this function self-contained for the isolated world in each managed page.
-function focusDictationField (selectors, replaceSearch) {
+function dictationField (selectors, action) {
 	if (window.top !== window || !["http:", "https:"].includes(location.protocol) || document.readyState === "loading") return false;
 
 	function focusedElement () {
@@ -31,20 +31,44 @@ function focusDictationField (selectors, replaceSearch) {
 	}
 
 	const focused = focusedElement();
-	if (!replaceSearch && canTypeInto(focused)) return true;
-	if (!replaceSearch && (focused?.isContentEditable || focused?.matches("input, textarea, select, [contenteditable], iframe, frame"))) return false;
+	if (action === "focus" && canTypeInto(focused)) return true;
+	if (action === "focus" && (focused?.isContentEditable || focused?.matches("input, textarea, select, [contenteditable], iframe, frame"))) return false;
 
 	const selector = selectors[location.origin];
 	if (!selector) return false;
-	const primary = Array.from(document.querySelectorAll(selector)).filter(canTypeInto);
-	if (primary.length !== 1) return false;
-	primary[0].focus({ preventScroll: true });
-	if (focusedElement() !== primary[0] || !canTypeInto(primary[0])) return false;
-	if (replaceSearch) primary[0].select();
+	const candidates = Array.from(document.querySelectorAll(selector)).filter(canTypeInto);
+	let field;
+	let preventScroll = true;
+	if (action === "focus") {
+		if (candidates.length !== 1) return false;
+		[field] = candidates;
+	} else {
+		// Google can render several search boxes, including a second form offscreen.
+		const visible = candidates.filter((candidate) => Array.from(candidate.getClientRects()).some((rect) =>
+			rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight));
+		const isSearchBox = (candidate) => {
+			const actionUrl = URL.parse(candidate.form?.action ?? "");
+			return actionUrl?.origin === location.origin && actionUrl.pathname === "/search";
+		};
+		field = visible.includes(focused) ? focused : visible.find(isSearchBox) ?? visible[0];
+		if (!field && action === "replace") {
+			field = candidates.find(isSearchBox);
+			preventScroll = false;
+		}
+		if (!field) return false;
+		if (action === "read") return field.value.trim();
+	}
+
+	field.focus({ preventScroll });
+	if (focusedElement() !== field || !canTypeInto(field)) return false;
+	if (action === "replace") field.select();
 	return true;
 }
 
-const focusDictationFieldScript = `(${focusDictationField.toString()})(${JSON.stringify(primaryFields)})`;
-const replaceSearchFieldScript = `(${focusDictationField.toString()})(${JSON.stringify(primaryFields)}, true)`;
+const googleFields = Object.fromEntries(Object.entries(primaryFields).filter(([origin]) => origin.endsWith("google.com")));
+const dictationScript = (fields, action) => `(${dictationField.toString()})(${JSON.stringify(fields)}, ${JSON.stringify(action)})`;
+const focusDictationFieldScript = dictationScript(primaryFields, "focus");
+const replaceSearchFieldScript = dictationScript(googleFields, "replace");
+const readGoogleSearchFieldScript = dictationScript(googleFields, "read");
 
-module.exports = { focusDictationFieldScript, replaceSearchFieldScript };
+module.exports = { focusDictationFieldScript, readGoogleSearchFieldScript, replaceSearchFieldScript };

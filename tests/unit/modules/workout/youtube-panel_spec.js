@@ -99,6 +99,53 @@ describe("public YouTube workout panel", () => {
 		expect(video.paused).toBe(false);
 	});
 
+	it("raises and unmutes YouTube's player even when the underlying video element is at full volume", async () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		let volume = 40;
+		let muted = true;
+		const player = {
+			getVolume: () => volume,
+			setVolume: vi.fn((value) => { volume = value; }),
+			isMuted: () => muted,
+			mute: vi.fn(() => { muted = true; }),
+			unMute: vi.fn(() => { muted = false; })
+		};
+		const video = { volume: 1, muted: false, closest: () => player };
+		webContents.getURL.mockReturnValue(watchPage);
+		webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(runInNewContext(script, {
+			URL, location: new URL(watchPage), document: { querySelector: () => video }
+		})));
+
+		expect(await panel.controlYouTube("volume-up", null, undefined, 20)).toEqual({ volume: 60, muted: false, changed: true });
+		expect(player.setVolume).toHaveBeenCalledExactlyOnceWith(60);
+		expect(player.unMute).toHaveBeenCalledOnce();
+		expect(await panel.controlYouTube("mute")).toEqual({ volume: 60, muted: true, changed: true });
+		expect(await panel.controlYouTube("volume-set", null, undefined, 100)).toEqual({ volume: 100, muted: false, changed: true });
+		expect(await panel.controlYouTube("volume-up")).toEqual({ volume: 100, muted: false, changed: false });
+	});
+
+	it("returns failure when the YouTube player ignores a volume change", async () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		const player = {
+			getVolume: () => 40,
+			setVolume: vi.fn(),
+			isMuted: () => false
+		};
+		const video = { volume: 1, muted: false, closest: () => player };
+		webContents.getURL.mockReturnValue(watchPage);
+		webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(runInNewContext(script, {
+			URL, location: new URL(watchPage), document: { querySelector: () => video }
+		})));
+
+		expect(await panel.controlYouTube("volume-up")).toBe(false);
+		expect(player.setVolume).toHaveBeenCalledExactlyOnceWith(50);
+		expect(video.volume).toBe(1);
+	});
+
 	it("uses the complete dictated phrase only as the encoded YouTube search query", () => {
 		const { panel, WebContentsView } = makePanel();
 		panel.open({ action: "search", query: "  Pilates & mobility #2 / https://example.test  " }, bounds);

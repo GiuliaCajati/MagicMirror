@@ -1,4 +1,5 @@
 const { execFile, spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { existsSync } = require("node:fs");
 const { join } = require("node:path");
@@ -6,14 +7,14 @@ const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const Log = require("logger");
 const NodeHelper = require("node_helper");
-const { choiceNumber, commandGrammar, helpExample, interpretUtterance, matchCommand, normalizeSpeech, wakePhrases } = require("./command-matcher.js");
+const { choiceNumber, commandGrammar, helpExample, interpretUtterance, matchCommand, normalizeSpeech, volumeActions, wakePhrases } = require("./command-matcher.js");
 const { askOllama, searchYouTube } = require("./voice-services.js");
 const { readAssistantSettings } = require("./assistant-settings.js");
 const { askAssistant, playChime, speakReply } = require("./assistant-service.js");
 const { publicYouTube: publicBrowser } = require("../workout/youtube-browser.js");
 const { youtubePanel } = require("../workout/youtube-panel.js");
 const { normalizeEvents } = require("../calendar-panel/calendar-utils.js");
-const { calendarAnswer, calendarEditingConfigured, editEvent } = require("../calendar-panel/calendar-voice.js");
+const { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent } = require("../calendar-panel/calendar-voice.js");
 const { durationLabel, timerDuration, weatherAnswer } = require("./mirror-answers.js");
 
 
@@ -25,21 +26,36 @@ const RECORDER_FAILURE = 75;
 const RETRY_DELAY = 10_000;
 const AUDIO_DRAIN_MS = 350;
 const RESULT_HINT = "Say a number, part of a title, or scroll down.";
-const resultActions = ["SCROLL_DOWN", "SCROLL_UP", "CLOSE_YOUTUBE", "CLOSE_BROWSER", "SEARCH_CURRENT_SITE", "SEARCH_YOUTUBE"];
+const wakeOnlyActions = new Set(["PHONE_A_FRIEND", "RESTART_MIRROR", "REBOOT_PI"]);
+const isCommandTurn = (turn) => turn?.commands && !turn.answer;
 const videoActions = {
 	START_VIDEO: "play", PLAY_MEDIA: "play", RESUME_WORKOUT: "play", PAUSE_WORKOUT: "pause",
-	WORKOUT_VOLUME_UP: "volume-up", WORKOUT_VOLUME_DOWN: "volume-down", REWIND_WORKOUT: "rewind", ADVANCE_WORKOUT: "advance"
+	REWIND_WORKOUT: "rewind", ADVANCE_WORKOUT: "advance", ...volumeActions
 };
 const screenHelp = {
 	home: ["OPEN_CALENDAR", "WEATHER_NOW", "OPEN_YOUTUBE", "OPEN_GOOGLE", "START_WORKOUT", "SET_TIMER"],
-	calendar: ["CALENDAR_NEXT", "CALENDAR_TOMORROW", "CLOSE_CALENDAR", "ADD_EVENT", "REMOVE_EVENT"],
-	workout: ["PAUSE_WORKOUT", "RESUME_WORKOUT", "SET_TIMER", "TIMER_LEFT", "TIMER_CANCEL", "STOP_WORKOUT"],
-	google: ["TYPE_TEXT", "SEARCH_CURRENT_SITE", "CLOSE_BROWSER"],
+	calendar: ["CALENDAR_NEXT", "CALENDAR_TOMORROW", "CALENDAR_DAY", "ADD_EVENT", "REMOVE_EVENT", "CLOSE_CALENDAR"],
+	workout: ["PAUSE_WORKOUT", "WORKOUT_VOLUME_UP", "SET_TIMER", "RESUME_WORKOUT", "WORKOUT_VOLUME_DOWN", "STOP_WORKOUT"],
+	google: ["TYPE_TEXT", "SEARCH_CURRENT_SITE", "SCROLL_DOWN", "SEARCH_LAST_YOUTUBE", "CLOSE_BROWSER"],
 	chatgpt: ["TYPE_TEXT", "CLOSE_BROWSER"],
 	youtube: ["SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
 	"youtube-results": ["PLAY_YOUTUBE_RESULT", "SCROLL_DOWN", "SCROLL_UP", "SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
-	"youtube-video": ["PAUSE_WORKOUT", "RESUME_WORKOUT", "BACK_TO_RESULTS", "WORKOUT_VOLUME_UP", "WORKOUT_VOLUME_DOWN", "CLOSE_YOUTUBE"]
+	"youtube-video": ["WORKOUT_VOLUME_UP", "PAUSE_WORKOUT", "BACK_TO_RESULTS", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
 };
+
+function correctedText (text) {
+	return text.replace(/^(?:no[ ,]+)?(?:actually|i meant|make that)(?:[ ,]+|$)/i, "").trim();
+}
+
+function volumeReply (action, state) {
+	if (!Number.isFinite(state?.volume) || state.volume < 0 || state.volume > 100) return "I couldn’t verify the video volume.";
+	const volume = Math.round(state.volume);
+	if (state.muted) return action === "WORKOUT_MUTE" ? "Muted." : `Muted. The volume is set to ${volume} percent.`;
+	if (action === "WORKOUT_UNMUTE") return `Unmuted. Volume ${volume} percent.`;
+	if (!state.changed && action === "WORKOUT_VOLUME_UP" && volume === 100) return "The video is at full volume. Say speaker volume up to turn up the mirror.";
+	if (!state.changed && action === "WORKOUT_VOLUME_DOWN" && volume === 0) return "The video volume is already at zero.";
+	return `Volume ${volume} percent.`;
+}
 
 module.exports = NodeHelper.create({
 	start () {
@@ -114,6 +130,7 @@ module.exports = NodeHelper.create({
 			this.showFeedback(state, utterance.preview);
 			return;
 		}
+		if (utterance.dialogueContinuation && (!this.dialogue || isCommandTurn(this.dialogue))) return this.handleUtterance(utterance);
 		if (utterance.awaiting === "command") this.showFeedback(utterance.awaiting);
 		else if (utterance.dictation) this.showFeedback("heard", utterance.dictation);
 		else if (this.feedbackState === "listening") this.showFeedback("clear");
@@ -123,17 +140,25 @@ module.exports = NodeHelper.create({
 	showFeedback (state, text = "") {
 		this.sendSocketNotification("VOICE_FEEDBACK", { state, text });
 		if (!state.endsWith("listening") || this.feedbackState !== state) {
-			const browserText = ["query", "reply", "followup"].includes(state) ? text : "";
+			const browserText = ["query", "reply", "followup", "ready"].includes(state) ? text : "";
 			publicBrowser.showVoiceStatus(state, browserText).catch(() => {});
 		}
 		this.feedbackState = state;
 	},
 
 	async handleUtterance (utterance) {
-		const { command, request } = interpretUtterance(utterance);
-		const action = command?.action ?? command;
 		const turn = this.dialogue;
 		if (utterance.dialogueContinuation && !turn) return;
+		const { command: decoded, request } = interpretUtterance(utterance);
+		const day = !decoded && request && calendarDayRequest(request);
+		const command = decoded ?? (day && normalizeSpeech(request) !== day ? { action: "CALENDAR_DAY", value: day } : null);
+		const action = command?.action ?? command;
+		const commandTurn = utterance.dialogueContinuation && isCommandTurn(turn);
+		if (commandTurn && (!command || wakeOnlyActions.has(action))) return;
+		if (commandTurn) this.showFeedback("heard", utterance.dictation);
+		if (utterance.dialogueContinuation && wakeOnlyActions.has(action)) {
+			return this.resumeRecognizer(this.recognizer, "F");
+		}
 		const answer = turn && utterance.dictation?.trim() && (utterance.dialogueContinuation || !command);
 		const { MM_OLLAMA_URL, MM_OLLAMA_MODEL } = process.env;
 		if (!action && !answer && !request) return;
@@ -149,7 +174,7 @@ module.exports = NodeHelper.create({
 			}
 			if (action === "REPEAT" || action === "TRY_AGAIN") {
 				if (action === "TRY_AGAIN" && turn?.retry) return await turn.retry(signal);
-				if (turn) return await this.ask(turn.prompt || RESULT_HINT, turn.answer, signal, turn.retry);
+				if (turn) return await this.ask(turn.prompt || this.lastReply || "I’m listening.", turn.answer, signal, turn.retry, turn.commands);
 				if (action === "TRY_AGAIN") {
 					const screen = await this.youtubeTarget().screen();
 					if (screen === "google") return await this.promptGoogle(signal);
@@ -157,14 +182,21 @@ module.exports = NodeHelper.create({
 				}
 				return await this.reply(this.lastReply ?? "There’s nothing to repeat.", signal);
 			}
-			if (answer) return await turn.answer(request ?? answer, signal, command);
+			if (answer && !turn.commands && ["HELP", "MORE_HELP"].includes(action)) {
+				return await this.ask(turn.prompt, turn.answer, signal, turn.retry);
+			}
+			if (answer && (!turn.commands || !command)) {
+				if (turn.answer) return await turn.answer(request ?? answer, signal, command);
+				this.showFeedback("clear");
+				return;
+			}
 			if (!command && (this.youtubeQuery || youtubePanel.opened) && await this.youtubeTarget().screen() === "youtube-results") {
 				if (!signal.aborted) return await this.selectYouTube(choiceNumber(request) ?? request, signal);
 				return;
 			}
 			const fallback = !turn && !command && MM_OLLAMA_URL && MM_OLLAMA_MODEL && readAssistantSettings()?.enabled !== false;
 			const selected = command ?? (fallback && !signal.aborted && await askOllama(request, MM_OLLAMA_URL, MM_OLLAMA_MODEL, signal));
-			if (selected && !signal.aborted) await this.runCommand(selected, signal);
+			if (selected && !signal.aborted) await this.runCommand(selected, signal, utterance.dictation !== undefined);
 		} catch (error) {
 			if (signal.aborted) return;
 			Log.warn(`Voice command failed: ${error.message}`);
@@ -173,7 +205,7 @@ module.exports = NodeHelper.create({
 		}
 	},
 
-	async runCommand (command, signal) {
+	async runCommand (command, signal, conversational = true) {
 		const action = command.action ?? command;
 		const value = command.value;
 		switch (action) {
@@ -182,6 +214,8 @@ module.exports = NodeHelper.create({
 			case "REBOOT_PI": return this.runSystemCommand(action);
 			case "HELP":
 			case "MORE_HELP": return this.speakHelp(action === "MORE_HELP", signal);
+			case "SPEAKER_VOLUME_UP":
+			case "SPEAKER_VOLUME_DOWN": return this.changeSpeakerVolume(action === "SPEAKER_VOLUME_UP", signal);
 			case "CLOSE_ALL_WINDOWS":
 			case "CLOSE_BROWSER":
 				this.sendSocketNotification("VOICE_COMMAND", "STOP_WORKOUT");
@@ -201,6 +235,15 @@ module.exports = NodeHelper.create({
 			case "SEARCH_GOOGLE":
 				this.closeYouTubePanel();
 				return this.searchGoogle(value, signal);
+			case "SEARCH_LAST_GOOGLE":
+			case "SEARCH_LAST_YOUTUBE": {
+				const google = action === "SEARCH_LAST_GOOGLE";
+				const field = await this.youtubeTarget().submitSearchField(signal);
+				const query = field?.query || this.lastSearch;
+				if (signal.aborted) return;
+				if (!query) return this.runCommand(google ? "OPEN_GOOGLE" : "OPEN_YOUTUBE", signal);
+				return this.runCommand({ action: google ? "SEARCH_GOOGLE" : "SEARCH_YOUTUBE", value: query }, signal);
+			}
 			case "OPEN_CHATGPT":
 				this.closeYouTubePanel();
 				return publicBrowser.openChatGPT();
@@ -230,25 +273,38 @@ module.exports = NodeHelper.create({
 				break;
 			case "SCROLL_UP":
 			case "SCROLL_DOWN": {
-				const results = await this.youtubeTarget().results("scroll", action === "SCROLL_DOWN" ? 1 : -1, signal);
+				const target = this.youtubeTarget();
+				const direction = action === "SCROLL_DOWN" ? 1 : -1;
+				if (await target.screen() === "google") {
+					const scrolled = await publicBrowser.scrollGoogle(direction, signal);
+					return this.listenForGoogle(scrolled ? "" : "I couldn’t scroll Google.", signal);
+				}
+				const results = await target.results("scroll", direction, signal);
 				if (!results) return this.reply("Open YouTube search results first.", signal);
 				return this.listenForResult(signal, results.count ? "" : "No numbered videos are visible.");
 			}
 			case "BACK_TO_RESULTS":
+				if (await this.youtubeTarget().screen() === "google") {
+					return this.googleQuery ? this.searchGoogle(this.googleQuery, signal) : this.promptGoogle(signal);
+				}
 				return this.youtubeQuery ? this.searchYouTube(this.youtubeQuery, signal) : this.promptSearch(signal);
 			case "OPEN_CALENDAR":
 				this.weatherTopic = null;
+				this.calendarTopic = Date.now();
 				await publicBrowser.close();
-				break;
+				if (signal.aborted) return;
+				this.sendSocketNotification("VOICE_COMMAND", action);
+				if (conversational) return this.listenForCalendar("Calendar’s open. Ask what’s next or name a day.", signal);
+				return;
 			case "CALENDAR_NEXT":
 			case "CALENDAR_TOMORROW":
-				this.weatherTopic = null;
-				return this.reply(calendarAnswer(this.calendarEvents, action === "CALENDAR_TOMORROW"), signal);
+			case "CALENDAR_DAY":
+				return this.readCalendar(value ?? (action === "CALENDAR_TOMORROW" ? "tomorrow" : "next"), signal);
 			case "ADD_EVENT":
 			case "REMOVE_EVENT":
 				return editEvent(action, value, {
-					ask: (prompt, answer, activeSignal) => this.ask(prompt, answer, activeSignal),
-					reply: (text, activeSignal) => this.reply(text, activeSignal),
+					ask: (prompt, answer, activeSignal, retry) => this.ask(prompt, answer, activeSignal, retry),
+					reply: (text, activeSignal, changed) => changed ? this.listenForCalendar(text, activeSignal) : this.reply(text, activeSignal),
 					commit: async (operation) => {
 						if (this.calendarSaving) throw new Error("A calendar change is already in progress");
 						this.calendarSaving = true;
@@ -262,7 +318,7 @@ module.exports = NodeHelper.create({
 				}, signal);
 			case "ABOUT_TOMORROW": {
 				const action = Date.now() - this.weatherTopic?.at < 60_000 ? this.weatherTopic.action : null;
-				if (!action && this.mirrorScreen === "calendar") return this.runCommand("CALENDAR_TOMORROW", signal);
+				if (!action && (Date.now() - this.calendarTopic < 60_000 || this.mirrorScreen === "calendar")) return this.readCalendar("tomorrow", signal);
 				return this.speakWeather(action ?? "WEATHER_TOMORROW", true, signal);
 			}
 			case "WEATHER_NOW":
@@ -284,12 +340,19 @@ module.exports = NodeHelper.create({
 		}
 
 		const target = this.youtubeTarget();
-		if (videoActions[action] && await target.screen() === "youtube-video") {
+		const screen = Object.hasOwn(videoActions, action) ? await target.screen() : null;
+		if (screen === "youtube-video") {
 			const control = videoActions[action];
-			const changed = await target.controlYouTube(control, undefined, signal);
-			if (control === "play") return this.reply(changed ? "Playing." : "I couldn’t verify playback.", signal);
-			if (!changed) return this.reply("The video controls are unavailable.", signal);
-			return;
+			const changed = await target.controlYouTube(control, undefined, signal, value);
+			if (Object.hasOwn(volumeActions, action)) return this.listenForCommands(volumeReply(action, changed), signal);
+			if (control === "play") return this.listenForCommands(changed ? "Playing." : "I couldn’t verify playback.", signal);
+			return this.listenForCommands(changed ? (control === "pause" ? "Paused." : "") : "The video controls are unavailable.", signal);
+		}
+		if (Object.hasOwn(volumeActions, action)) {
+			if (screen === "youtube-results") return this.listenForResult(signal, "Choose a video first, then adjust the volume.");
+			if (this.mirrorScreen !== "workout" || youtubePanel.opened) return this.listenForCommands("Open a video first, or say speaker volume up to turn up the mirror.", signal);
+			const state = await this.requestWorkoutVolume(action, value, signal);
+			return this.listenForCommands(volumeReply(action, state), signal);
 		}
 		if (action === "PLAY_MEDIA") {
 			if (this.mirrorScreen === "workout" || youtubePanel.opened) {
@@ -324,14 +387,74 @@ module.exports = NodeHelper.create({
 		return youtubePanel;
 	},
 
-	async ask (prompt, answer, signal, retry) {
+	async ask (prompt, answer, signal, retry, commands = false) {
 		if (signal.aborted) return;
-		this.dialogue = { prompt, answer, retry };
+		this.dialogue = { prompt, answer, retry, commands };
 		if (!prompt) {
 			this.showFeedback("followup", "Listening…");
-			return this.resumeRecognizer(this.recognizer, "F");
+			return this.resumeRecognizer(this.recognizer, isCommandTurn(this.dialogue) ? "C" : "F");
 		}
 		await this.reply(prompt, signal, true);
+	},
+
+	listenForCommands (message, signal, answer, retry) {
+		if (message && !signal.aborted) this.lastReply = message;
+		return this.ask(message, answer, signal, retry, true);
+	},
+
+	readCalendar (day, signal) {
+		this.weatherTopic = null;
+		this.calendarTopic = Date.now();
+		return this.listenForCalendar(calendarAnswer(this.calendarEvents, day), signal);
+	},
+
+	listenForCalendar (message, signal) {
+		return this.listenForCommands(message, signal, (answer, nextSignal) => {
+			const day = calendarDayRequest(answer);
+			if (day) return this.readCalendar(day, nextSignal);
+			return this.listenForCalendar("Say a day, or ask what’s next.", nextSignal);
+		});
+	},
+
+	requestWorkoutVolume (action, value, signal) {
+		const deadline = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
+		if (deadline.aborted) return null;
+		const requestId = randomUUID();
+		return new Promise((resolve) => {
+			const finish = (state) => {
+				if (this.workoutVolumeRequest?.requestId === requestId) this.workoutVolumeRequest = null;
+				deadline.removeEventListener("abort", abort);
+				resolve(state);
+			};
+			const abort = () => finish(null);
+			deadline.addEventListener("abort", abort, { once: true });
+			this.workoutVolumeRequest = { requestId, finish };
+			this.sendSocketNotification("VOICE_COMMAND", { action, value: { requestId, value } });
+		});
+	},
+
+	async changeSpeakerVolume (up, signal) {
+		const output = "@DEFAULT_AUDIO_SINK@";
+		const env = { ...process.env, LC_ALL: "C" };
+		env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
+		const wpctl = (args) => new Promise((resolve, reject) => {
+			execFile("wpctl", args, { timeout: 2000, signal, env }, (error, stdout) => error ? reject(error) : resolve(stdout));
+		});
+		const read = async () => {
+			const reply = await wpctl(["get-volume", output]);
+			const level = reply.match(/^Volume:\s+(\d+(?:\.\d+)?)(?:\s+(\[MUTED\]))?\s*$/);
+			if (!level) throw new Error("Unexpected output volume");
+			return { volume: Math.round(Number(level[1]) * 100), muted: Boolean(level[2]) };
+		};
+		try {
+			const before = await read();
+			if (up && before.volume >= 100) return this.listenForCommands("The speaker is at full volume.", signal);
+			await wpctl(["set-volume", output, up ? "5%+" : "5%-", "--limit", "1.0"]);
+			const { volume, muted } = await read();
+			return this.listenForCommands(`Speaker volume ${volume} percent${muted ? ", muted" : ""}.`, signal);
+		} catch {
+			return this.listenForCommands("I couldn’t read the mirror’s speaker volume.", signal);
+		}
 	},
 
 	async reply (message, signal, followup = false) {
@@ -357,27 +480,22 @@ module.exports = NodeHelper.create({
 		this.helpScreen = screen;
 		this.helpOffset = examples.length ? offset + examples.length : 0;
 		const message = examples.length ? `Try “${examples.join("”, or “")}”.` : "That’s all for this screen.";
-		return this.ask(message, (answer, nextSignal) => {
-			const command = matchCommand(answer);
-			if (command === "MORE_HELP" || command === "HELP") return this.speakHelp(command === "MORE_HELP", nextSignal);
-			if (command && actions.includes(command.action ?? command)) return this.runCommand(command, nextSignal);
-			return this.reply("Say help for examples.", nextSignal);
-		}, signal);
+		return this.listenForCommands(message, signal);
 	},
 
 	promptGoogle (signal, prompt = "What should I type?") {
-		return this.ask(prompt, (answer, nextSignal) => {
-			const command = matchCommand(answer);
-			if (command?.action === "SEARCH_CURRENT_SITE") return this.searchCurrent(command.value, nextSignal);
-			if (command === "CLOSE_BROWSER") return this.runCommand(command, nextSignal);
-			return this.typeText(command?.action === "TYPE_TEXT" ? command.value : answer, nextSignal);
-		}, signal, (nextSignal) => this.promptGoogle(nextSignal));
+		return this.listenForCommands(prompt, signal,
+			(answer, nextSignal) => this.typeText(correctedText(answer), nextSignal),
+			(nextSignal) => this.promptGoogle(nextSignal));
 	},
 
 	async typeText (value, signal) {
 		const target = youtubePanel.opened ? youtubePanel : publicBrowser;
 		if (!value) return this.ask("Say what to type.", (text, nextSignal) => this.typeText(text, nextSignal), signal);
 		if (!await target.typeText(value, signal)) {
+			if (!signal.aborted && target === publicBrowser && await target.screen() === "google") {
+				return this.promptGoogle(signal, "I couldn’t type in the Google search box. Say the search again.");
+			}
 			if (!signal.aborted) this.showFeedback("type-unavailable", "Open a page or focus a text field, then try again.");
 		} else if (target === publicBrowser && await publicBrowser.screen() === "google") {
 			this.showFeedback("query", value);
@@ -387,33 +505,47 @@ module.exports = NodeHelper.create({
 
 	async searchGoogle (query, signal) {
 		if (signal.aborted) return;
+		if (!query) {
+			await publicBrowser.openGoogle();
+			return this.promptGoogle(signal);
+		}
 		await publicBrowser.openGoogle(query);
-		if (!signal.aborted) this.showFeedback("query", query);
+		if (signal.aborted) return;
+		this.googleQuery = this.lastSearch = query;
+		this.showFeedback("query", query);
+		return this.listenForGoogle("Searching Google.", signal);
+	},
+
+	listenForGoogle (prompt, signal) {
+		return this.listenForCommands(prompt, signal, (answer, nextSignal) => {
+			const query = correctedText(answer);
+			return query && query !== answer ? this.searchGoogle(query, nextSignal) : this.typeText(query, nextSignal);
+		}, (nextSignal) => this.promptGoogle(nextSignal));
 	},
 
 	async searchCurrent (query, signal) {
 		const target = this.youtubeTarget();
 		if (!query) {
-			const field = await target.submitSearchField();
+			const field = await target.submitSearchField(signal);
 			if (signal.aborted) return;
 			if (field) return field.google ? this.searchGoogle(field.query, signal) : this.searchYouTube(field.query, signal);
-			return this.ask("What should I search for?", (text, nextSignal) => this.searchCurrent(text, nextSignal), signal);
+			const google = await target.screen() === "google";
+			return this.listenForCommands("What should I search for?", signal,
+				(text, nextSignal) => google ? this.searchGoogle(correctedText(text), nextSignal) : this.searchYouTube(correctedText(text), nextSignal));
 		}
 		if (await target.screen() === "google") return this.searchGoogle(query, signal);
 		return this.searchYouTube(query, signal);
 	},
 
 	promptSearch (signal) {
-		return this.ask("What should I search for?", (answer, nextSignal) => {
-			const command = matchCommand(answer);
-			const query = ["SEARCH_YOUTUBE", "SEARCH_CURRENT_SITE"].includes(command?.action) ? command.value : answer;
-			return query ? this.searchYouTube(query, nextSignal) : this.promptSearch(nextSignal);
-		}, signal);
+		return this.listenForCommands("What should I search for?", signal,
+			(answer, nextSignal) => this.searchYouTube(correctedText(answer), nextSignal));
 	},
 
 	async searchYouTube (query, signal) {
 		if (signal.aborted) return;
-		this.youtubeQuery = query;
+		if (!query) return this.promptSearch(signal);
+		this.youtubeQuery = this.lastSearch = query;
 		const target = await this.openYouTube(query, signal);
 		if (!target || signal.aborted) return;
 		this.showFeedback("query", query);
@@ -421,27 +553,26 @@ module.exports = NodeHelper.create({
 		if (signal.aborted) return;
 		if (!results?.count) {
 			if (await target.screen() === "youtube-results") return this.listenForResult(signal, "No numbered videos are visible yet. Say scroll down or search for another title.");
-			return this.ask("I couldn’t open the results. Say another search.", (text, nextSignal) => this.searchYouTube(text, nextSignal), signal);
+			return this.listenForCommands("I couldn’t open the results. Say another search.", signal, (text, nextSignal) => this.searchYouTube(correctedText(text), nextSignal));
 		}
 		return this.listenForResult(signal, RESULT_HINT);
 	},
 
 	listenForResult (signal, prompt) {
-		return this.ask(prompt, (answer, nextSignal, command) => {
-			if (resultActions.includes(command?.action ?? command)) return this.runCommand(command, nextSignal);
-			return this.selectYouTube(command?.action === "PLAY_YOUTUBE_RESULT" || command?.action === "PLAY_YOUTUBE"
-				? command.value : choiceNumber(answer) ?? answer, nextSignal);
-		}, signal, (nextSignal) => this.promptSearch(nextSignal));
+		return this.listenForCommands(prompt, signal, (answer, nextSignal) => {
+			const corrected = correctedText(answer);
+			return this.selectYouTube(choiceNumber(corrected) ?? corrected, nextSignal);
+		}, (nextSignal) => this.promptSearch(nextSignal));
 	},
 
 	async selectYouTube (choice, signal) {
 		const target = this.youtubeTarget();
 		const result = await target.results("select", choice, signal);
 		if (signal.aborted) return;
-		if (!result) return this.reply("Open YouTube search results first.", signal);
+		if (!result) return this.listenForCommands("Open YouTube search results first.", signal);
 		if (result.id) {
 			const playing = await target.controlYouTube("play", result.id, signal);
-			return this.reply(playing ? "Playing." : "I couldn’t verify playback.", signal);
+			return this.listenForCommands(playing ? "Playing." : "I couldn’t verify playback.", signal);
 		}
 		if (result.changed) return this.listenForResult(signal, "The results moved. Say a number you see now.");
 		if (result.matches.length) {
@@ -453,11 +584,7 @@ module.exports = NodeHelper.create({
 
 	speakWeather (action, tomorrow, signal) {
 		this.weatherTopic = { action, at: Date.now() };
-		return this.ask(weatherAnswer(this.weatherData, action, tomorrow), (answer, nextSignal) => {
-			const command = matchCommand(answer);
-			if (command === "ABOUT_TOMORROW" || command === "WEATHER_TOMORROW") return this.runCommand(command, nextSignal);
-			return this.reply("Say Hey Magic to start another command.", nextSignal);
-		}, signal);
+		return this.listenForCommands(weatherAnswer(this.weatherData, action, tomorrow), signal);
 	},
 
 	setRestTimer (seconds, signal) {
@@ -559,7 +686,7 @@ module.exports = NodeHelper.create({
 				// Drop pending input while speaker audio drains.
 				await delay(AUDIO_DRAIN_MS);
 				this.playingAudio = false;
-				const nextMode = this.dialogue ? "F" : this.assistantTurn?.phase === "listening" ? "Q" : "R";
+				const nextMode = this.dialogue ? (isCommandTurn(this.dialogue) ? "C" : "F") : this.assistantTurn?.phase === "listening" ? "Q" : "R";
 				await this.resumeRecognizer(recognizer, nextMode);
 			}
 		});
@@ -569,8 +696,10 @@ module.exports = NodeHelper.create({
 
 	async resumeRecognizer (recognizer, mode = "R") {
 		if (this.stopping || !recognizer || this.recognizer !== recognizer) return;
+		const turn = mode === "F" || mode === "C" ? this.dialogue : null;
 		try {
 			await this.setRecognizerMode(mode, recognizer);
+			if (turn && turn === this.dialogue && this.recognizer === recognizer) this.showFeedback("ready", turn.prompt);
 		} catch (error) {
 			Log.warn(`Voice commands could not resume the microphone: ${error.message}`);
 			if (this.recognizer !== recognizer || this.stopping) return;
@@ -633,6 +762,8 @@ module.exports = NodeHelper.create({
 			this.mirrorScreen = null;
 		} else if (notification === "VOICE_CALENDAR_DATA") {
 			this.calendarEvents = normalizeEvents(payload);
+		} else if (notification === "WORKOUT_VOLUME_REPORT" && this.workoutVolumeRequest?.requestId === payload?.requestId) {
+			this.workoutVolumeRequest?.finish(payload);
 		} else if (notification === "VOICE_WEATHER_DATA" && payload) {
 			this.weatherData ??= {};
 			const type = payload.type === "current" ? "current" : ["forecast", "daily"].includes(payload.type) ? "forecast" : null;

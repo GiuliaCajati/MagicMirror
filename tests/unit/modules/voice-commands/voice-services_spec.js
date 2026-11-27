@@ -33,6 +33,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
 		submitSearchField: vi.fn().mockResolvedValue(null),
+		scrollGoogle: vi.fn().mockResolvedValue(true),
 		setTimer: vi.fn(),
 		typeText: vi.fn().mockResolvedValue(true),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
@@ -44,7 +45,8 @@ function setupHelper (runtime = process, dependencies = {}) {
 		screen: vi.fn().mockResolvedValue("youtube-results"),
 		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
 		results: vi.fn().mockResolvedValue({ count: 3 }),
-		controlYouTube: vi.fn().mockResolvedValue(true)
+		controlYouTube: vi.fn().mockResolvedValue(true),
+		submitSearchField: vi.fn().mockResolvedValue(null)
 	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
 	const speakReply = vi.fn().mockResolvedValue(undefined);
@@ -189,6 +191,8 @@ describe("voice command services", () => {
 		expect(helper.speakReply).toHaveBeenLastCalledWith("Say a number, part of a title, or scroll down.", expect.any(AbortSignal));
 		await say("school down", true, "scroll down");
 		await say("scroll up a bit on youtube", true);
+		await say("volume up", true);
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Choose a video first, then adjust the volume.", expect.any(AbortSignal));
 		helper.youtubePanel.results.mockResolvedValueOnce({ id: "first-visible-video" });
 		let playback;
 		helper.youtubePanel.controlYouTube.mockReturnValueOnce(new Promise((resolve) => { playback = resolve; }));
@@ -199,6 +203,19 @@ describe("voice command services", () => {
 		await selecting;
 		expect(helper.speakReply).toHaveBeenLastCalledWith("Playing.", expect.any(AbortSignal));
 		expect(helper.youtubePanel.results.mock.calls.map((args) => args.slice(0, 2))).toEqual([["scroll", 1], ["scroll", -1], ["select", 1]]);
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "ready", text: "Playing." });
+		expect(recognizer.stdin.write).toHaveBeenLastCalledWith("C");
+
+		helper.youtubePanel.screen.mockResolvedValue("youtube-video");
+		await say("and now for the next exercise", true);
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "ready", text: "Playing." });
+		helper.youtubePanel.controlYouTube.mockResolvedValueOnce({ volume: 65, muted: false, changed: true });
+		await say("turn the volume up by fifteen percent", true);
+		expect(helper.youtubePanel.controlYouTube).toHaveBeenLastCalledWith("volume-up", undefined, expect.any(AbortSignal), 15);
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Volume 65 percent.", expect.any(AbortSignal));
+		await say("pause it", true);
+		expect(helper.youtubePanel.controlYouTube).toHaveBeenLastCalledWith("pause", undefined, expect.any(AbortSignal), undefined);
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Paused.", expect.any(AbortSignal));
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 		expect(helper.publicYouTube.results).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -217,6 +234,69 @@ describe("voice command services", () => {
 		await helper.handleUtterance({ dictation: "google New York pizza" });
 		expect(helper.publicYouTube.openGoogle.mock.calls).toEqual([[], ["YouTube"], ["New York pizza"]]);
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+	});
+
+	it("handles Google corrections, scrolling, and a follow-up search on YouTube", async () => {
+		const helper = setupHelper();
+		const say = (dictation, dialogueContinuation = true) => helper.handleRecognition({ dictation, dialogueContinuation });
+		await say("open google", false);
+		await say("type New York pasta");
+		await say("I meant New York pizza");
+		expect(helper.publicYouTube.typeText).toHaveBeenLastCalledWith("New York pizza", expect.any(AbortSignal));
+		helper.publicYouTube.submitSearchField.mockResolvedValueOnce({ google: true, query: "New York pizza" });
+		await say("search");
+		expect(helper.publicYouTube.openGoogle).toHaveBeenLastCalledWith("New York pizza");
+		await say("scroll down");
+		expect(helper.publicYouTube.scrollGoogle).toHaveBeenCalledWith(1, expect.any(AbortSignal));
+		await say("try that on youtube");
+		expect(helper.publicYouTube.open).toHaveBeenCalledExactlyOnceWith("New York pizza");
+		expect(helper.publicYouTube.results).not.toHaveBeenCalled();
+	});
+
+	it("waits for a matching saved-workout volume receipt before speaking the new level", async () => {
+		const helper = setupHelper();
+		helper.mirrorScreen = "workout";
+		const request = helper.handleUtterance({ dictation: "set the volume to forty percent" });
+		const isVolumeCommand = ([notification, body]) => notification === "VOICE_COMMAND" && body.action === "WORKOUT_VOLUME_SET";
+		await vi.waitFor(() => expect(helper.sendSocketNotification.mock.calls.some(isVolumeCommand)).toBe(true));
+		const [, { value }] = helper.sendSocketNotification.mock.calls.find(isVolumeCommand);
+		expect(value.value).toBe(40);
+		helper.socketNotificationReceived("WORKOUT_VOLUME_REPORT", { requestId: "previous", volume: 100 });
+		expect(helper.dialogue).toBeNull();
+		helper.socketNotificationReceived("WORKOUT_VOLUME_REPORT", { requestId: value.requestId, volume: 40, muted: false, changed: true });
+		await request;
+		expect(helper.dialogue.prompt).toBe("Volume 40 percent.");
+	});
+
+	it("changes the default playback speaker only when asked and reads back the new level", async () => {
+		let volume = 0.5;
+		const execFile = vi.fn((_tool, [command], _options, callback) => {
+			if (command === "set-volume") volume += 0.05;
+			callback(null, `Volume: ${volume.toFixed(2)}\n`);
+		});
+		const helper = setupHelper(process, { "node:child_process": { execFile } });
+		await helper.handleUtterance({ dictation: "speaker volume up" });
+		expect(execFile.mock.calls.map(([tool, args]) => [tool, ...args])).toEqual([
+			["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+			["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%+", "--limit", "1.0"],
+			["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]
+		]);
+		expect(helper.dialogue.prompt).toBe("Speaker volume 55 percent.");
+	});
+
+	it("switches from Google to the calendar and accepts another day without a wake phrase", async () => {
+		const helper = setupHelper();
+		helper.calendarEvents = [];
+		await helper.handleRecognition({ dictation: "open google" });
+		await helper.handleRecognition({ dictation: "open calendar", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "OPEN_CALENDAR");
+		await helper.handleRecognition({ dictation: "what’s on today", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toBe("There are no events today.");
+		await helper.handleRecognition({ dictation: "what about tomorrow", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toBe("There are no events tomorrow.");
+		await helper.handleRecognition({ dictation: "Friday", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toMatch(/There are no events Friday/);
+		expect(helper.publicYouTube.typeText).not.toHaveBeenCalled();
 	});
 
 	it("types literal text locally in the active managed browser or YouTube pane", async () => {

@@ -54,6 +54,7 @@ function makeChromium (url, requests, evaluate = () => false, exitOnClose = true
 			}
 		}
 		if (request.method === "Page.navigate") youtubeTab.url = request.params.url;
+		if (request.method === "Input.insertText") child.emit("insert-text", request.params.text);
 		const reply = `${JSON.stringify({ id: request.id, result, error })}\0`;
 		output.write(reply.slice(0, 4));
 		output.write(reply.slice(4));
@@ -73,7 +74,7 @@ function makePage (url, html) {
 	const { window } = new JSDOM(html, { url, runScripts: "outside-only" });
 	Object.defineProperty(window.document, "readyState", { value: "complete" });
 	for (const field of window.document.querySelectorAll("input, textarea, [contenteditable]")) {
-		field.getClientRects = () => [{}];
+		field.getClientRects = () => [{ left: 10, right: 260, top: 10, bottom: 42 }];
 	}
 	return window;
 }
@@ -254,6 +255,67 @@ describe("public mirror Chromium launcher", () => {
 		expect(launch).toHaveBeenCalledTimes(1);
 		const navigations = requests.filter(({ method }) => method === "Page.navigate");
 		expect(navigations.map(({ params }) => params.url)).toEqual([googleResults, chatGPTPage, homePage]);
+	});
+
+	it("waits for Google’s editable search field, replaces the query, and searches what is visible", async () => {
+		const requests = [];
+		const window = makePage(googlePage, `
+			<input name="q" value="stale query">
+			<form action="/search"><textarea name="q" disabled></textarea></form>
+		`);
+		const fields = window.document.querySelectorAll("[name=\"q\"]");
+		fields[0].getClientRects = () => [{ left: 10, right: 260, top: -150, bottom: -118 }];
+		const searchField = fields[1];
+		const evaluate = vi.fn((expression) => {
+			const result = window.eval(expression);
+			if (evaluate.mock.calls.length === 1) searchField.disabled = false;
+			return result;
+		});
+		const child = makeChromium(googlePage, requests, evaluate);
+		child.on("insert-text", (text) => {
+			const field = window.document.activeElement;
+			field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");
+		});
+		const browser = new YouTubeBrowser({ launch: () => child, home, env });
+		try {
+			await browser.openGoogle();
+			expect(await browser.typeText("YouTube workouts")).toBe(true);
+			expect(evaluate).toHaveBeenCalledTimes(2);
+			expect(await browser.typeText(query)).toBe(true);
+			expect(searchField.value).toBe(query);
+			expect(fields[0].value).toBe("stale query");
+			expect(await browser.submitSearchField()).toEqual({ query, google: true });
+			await browser.openGoogle(searchField.value);
+			expect(requests.filter(({ method }) => method === "Page.navigate").map(({ params }) => params.url)).toEqual([googleResults]);
+		} finally {
+			await browser.close();
+			window.close();
+		}
+	});
+
+	it("scrolls only the owned Google tab and skips cancelled requests", async () => {
+		const requests = [];
+		const window = makePage(googleResults, "");
+		window.scrollBy = vi.fn();
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests, (expression) => window.eval(expression)));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		try {
+			expect(await browser.scrollGoogle(1)).toBe(false);
+			expect(launch).not.toHaveBeenCalled();
+			await browser.openGoogle(query);
+			expect(await browser.scrollGoogle(1)).toBe(true);
+			expect(await browser.scrollGoogle(-1)).toBe(true);
+			expect(await browser.scrollGoogle(1, AbortSignal.abort())).toBe(false);
+			await browser.openChatGPT();
+			expect(await browser.scrollGoogle(-1)).toBe(false);
+			expect(window.scrollBy.mock.calls.map(([options]) => options.top)).toEqual([
+				Math.round(window.innerHeight * 0.65),
+				-Math.round(window.innerHeight * 0.65)
+			]);
+		} finally {
+			await browser.close();
+			window.close();
+		}
 	});
 
 	it.each([

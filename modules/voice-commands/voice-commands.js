@@ -8,6 +8,8 @@ Module.register("voice-commands", {
 			this.sendSocketNotification("GET_VOICE_STATUS");
 		} else if (notification === "CALENDAR_EVENTS" && sender?.name === "calendar") {
 			this.sendSocketNotification("VOICE_CALENDAR_DATA", payload);
+		} else if (notification === "WORKOUT_VOLUME_REPORT" && sender?.name === "workout") {
+			this.sendSocketNotification(notification, payload);
 		} else if (notification === "WEATHER_UPDATED" && sender?.name === "weather") {
 			const { type, tempUnits, updateInterval } = sender.config;
 			this.sendSocketNotification("VOICE_WEATHER_DATA", {
@@ -64,6 +66,7 @@ Module.register("voice-commands", {
 			query: "Search",
 			reply: "Hey Magic",
 			followup: "Hey Magic",
+			ready: "Listening…",
 			"assistant-listening": "Listening…",
 			"assistant-thinking": "Thinking…",
 			"assistant-error": "Phone a friend",
@@ -86,10 +89,11 @@ Module.register("voice-commands", {
 			document.body.appendChild(this.feedback);
 		}
 		window.clearTimeout(this.feedbackTimer);
-		this.feedback.setAttribute("aria-live", state.endsWith("listening") ? "off" : "polite");
+		this.feedback.setAttribute("aria-live", state === "ready" || state.endsWith("listening") ? "off" : "polite");
 		this.feedbackLabel.textContent = label;
 		this.feedbackText.textContent = text;
 		this.feedback.hidden = false;
+		if (state === "ready") return;
 		const duration = state === "heard" ? 5000 : state.startsWith("assistant-") ? 25_000 : 7500;
 		this.feedbackTimer = window.setTimeout(() => this.clearFeedback(), duration);
 	},

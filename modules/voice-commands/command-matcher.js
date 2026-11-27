@@ -26,10 +26,10 @@ const browserTargets = [
 
 const fixedPhrases = new Map([
 	["START_VIDEO", ["start video", "start the video", "play video", "play the video"]],
-	["PAUSE_WORKOUT", ["pause", "pause playback", "pause video", "pause the video", "pause workout", "pause my workout", "pause the workout"]],
-	["RESUME_WORKOUT", ["resume", "resume video", "resume the video", "resume workout", "resume my workout", "resume the workout", "keep playing", "continue playing"]],
-	["WORKOUT_VOLUME_UP", ["volume up", "turn up the volume", "turn the volume up", "put the volume up", "put volume up", "turn it up", "louder"]],
-	["WORKOUT_VOLUME_DOWN", ["volume down", "turn down the volume", "turn the volume down", "put the volume down", "put volume down", "turn it down", "quieter"]],
+	["PAUSE_WORKOUT", ["pause", "pause it", "pause playback", "pause video", "pause the video", "pause workout", "pause my workout", "pause the workout"]],
+	["RESUME_WORKOUT", ["resume", "resume it", "resume video", "resume the video", "resume workout", "resume my workout", "resume the workout", "keep playing", "continue playing", "play again", "unpause"]],
+	["WORKOUT_VOLUME_UP", ["volume up", "turn up the volume", "turn up volume", "turn the volume up", "put the volume up", "put volume up", "turn it up", "louder", "make it louder", "raise the volume", "increase the volume"]],
+	["WORKOUT_VOLUME_DOWN", ["volume down", "turn down the volume", "turn down volume", "turn the volume down", "put the volume down", "put volume down", "turn it down", "quieter", "make it quieter", "lower the volume", "decrease the volume"]],
 	["REWIND_WORKOUT", ["go back thirty seconds", "go back 30 seconds", "rewind thirty seconds", "rewind 30 seconds"]],
 	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds", "fast forward thirty seconds", "fast forward 30 seconds"]],
 	["PLAY_MEDIA", ["play", "press play", "play something"]],
@@ -45,16 +45,23 @@ fixedPhrases.get("OPEN_YOUTUBE").push("youtube", "you tube", "play youtube", "pl
 fixedPhrases.get("OPEN_GOOGLE").push("google", "search google", "search on google");
 const fixedActions = [...Object.values(actions).flatMap(Object.keys), ...fixedPhrases.keys()];
 const localPhrases = new Map([
-	["HELP", ["help", "what can i say", "what commands can i say"]],
+	["HELP", ["help", "what can i say", "what commands can i say", "what can i do"]],
 	["MORE_HELP", ["more", "more commands", "more examples"]],
-	["REPEAT", ["repeat that", "say that again"]],
-	["TRY_AGAIN", ["try again", "start over"]],
-	["CANCEL", ["cancel", "never mind", "nevermind"]],
+	["REPEAT", ["repeat that", "say that again", "say it again", "what did you say"]],
+	["TRY_AGAIN", ["try again", "start over", "new search", "search again"]],
+	["CANCEL", ["cancel", "cancel that", "never mind", "nevermind"]],
 	["SCROLL_DOWN", ["scroll down", "go down", "scroll", "page down", "scroll a little", "scroll down a little", "scroll down a bit", "scroll down a little bit"]],
 	["SCROLL_UP", ["scroll up", "go up", "page up", "scroll up a little", "scroll up a bit", "scroll up a little bit"]],
-	["BACK_TO_RESULTS", ["back to results", "go back to results", "show the results"]],
-	["CALENDAR_NEXT", ["what s next", "what is next", "next event", "what s next on the calendar"]],
-	["CALENDAR_TOMORROW", ["what s on tomorrow", "what is on tomorrow", "what s on the calendar tomorrow"]],
+	["BACK_TO_RESULTS", ["back to results", "back to the results", "go back to results", "show the results", "back to search results"]],
+	["SEARCH_LAST_YOUTUBE", ["search that on youtube", "search that on you tube", "search this on youtube", "try that on youtube", "try that on you tube"]],
+	["SEARCH_LAST_GOOGLE", ["search that on google", "search this on google", "try that on google", "look that up on google", "google that"]],
+	["WORKOUT_MUTE", ["mute", "mute it", "mute the video", "mute the sound"]],
+	["WORKOUT_UNMUTE", ["unmute", "unmute it", "unmute the video", "unmute the sound"]],
+	["WORKOUT_VOLUME_STATUS", ["what s the volume", "what is the volume", "check the volume", "volume level"]],
+	["SPEAKER_VOLUME_UP", ["speaker volume up", "turn up the speakers", "turn up the speaker volume", "make the mirror louder"]],
+	["SPEAKER_VOLUME_DOWN", ["speaker volume down", "turn down the speakers", "turn down the speaker volume", "make the mirror quieter"]],
+	["CALENDAR_NEXT", ["what s next", "what is next", "next event", "what s my next event", "what is my next event", "what s next on the calendar"]],
+	["CALENDAR_TOMORROW", ["what s on tomorrow", "what is on tomorrow", "what s on the calendar tomorrow", "what do i have tomorrow"]],
 	["WEATHER_NOW", ["how s the weather", "how is the weather", "what s the weather", "weather"]],
 	["WEATHER_HIGH", ["what s the high today", "what is the high today", "high today"]],
 	["WEATHER_RAIN", ["will it rain today", "is it going to rain today", "rain today"]],
@@ -78,6 +85,14 @@ const numbers = "zero one two three four five six seven eight nine ten eleven tw
 const tens = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
 const ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth".split(" ");
 const choiceHomophones = new Map([["won", 1], ["to", 2], ["too", 2], ["for", 4]]);
+const volumeActions = {
+	WORKOUT_VOLUME_UP: "volume-up",
+	WORKOUT_VOLUME_DOWN: "volume-down",
+	WORKOUT_VOLUME_SET: "volume-set",
+	WORKOUT_MUTE: "mute",
+	WORKOUT_UNMUTE: "unmute",
+	WORKOUT_VOLUME_STATUS: "volume-status"
+};
 const dictationCommands = [
 	{
 		action: "SEARCH_YOUTUBE",
@@ -93,8 +108,8 @@ const dictationCommands = [
 	{
 		action: "SEARCH_CURRENT_SITE",
 		example: "search",
-		prefixes: ["search for", "search"],
-		pattern: /^search(?:\s+for)?(?=\s|$)/i
+		prefixes: ["search for", "search", "find"],
+		pattern: /^(?:search(?:\s+for)?|find)(?=\s|$)/i
 	},
 	{ action: "TYPE_TEXT", example: "type YouTube", prefixes: ["type"], pattern: /^type(?=\s|$)/i },
 	{
@@ -135,6 +150,14 @@ const choicePhrases = [
 	...ordinals.map((word) => `play the ${word} one`),
 	...numbers.slice(1).flatMap((word) => [`play ${word}`, `play number ${word}`, `play ${word} on you tube`])
 ];
+const followupPhrases = [
+	...choicePhrases,
+	...scrollActions.flatMap((action) => localPhrases.get(action)),
+	...Object.keys(volumeActions).flatMap((action) => fixedPhrases.get(action) ?? localPhrases.get(action) ?? []),
+	...["PAUSE_WORKOUT", "RESUME_WORKOUT"].flatMap((action) => fixedPhrases.get(action)),
+	...["BACK_TO_RESULTS", "CANCEL", "REPEAT", "TRY_AGAIN", "MORE_HELP", "SPEAKER_VOLUME_UP", "SPEAKER_VOLUME_DOWN"].flatMap((action) => localPhrases.get(action)),
+	"type", "search", "search for", "yes", "no"
+];
 const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
 const legacyHelp = new Map();
 for (const [target, targetActions] of Object.entries(actions)) {
@@ -159,8 +182,8 @@ const spokenCommands = [
 for (const wake of wakePhrases) {
 	commandGrammar.push(wake, `${wake} [unk]`, ...spokenCommands.map((phrase) => `${wake} ${phrase}`));
 }
-// These also participate in the constrained decode of a results follow-up.
-commandGrammar.push(...choicePhrases, ...scrollActions.flatMap((action) => localPhrases.get(action)));
+// These also participate in the constrained decode while a follow-up is open.
+commandGrammar.push(...followupPhrases);
 
 function isWithinOneEdit (word, target) {
 	if (word === target) return true;
@@ -208,6 +231,26 @@ function withoutYouTubeSuffix (phrase) {
 	return phrase.replace(/ (?:on|in) (?:the )?you ?tube$/, "");
 }
 
+function volumeCommand (phrase) {
+	const amount = (text) => {
+		const number = text.replace(/ percent$/, "");
+		const value = number === "one hundred" ? 100 : spokenNumber(number);
+		return value !== null && value <= 100 ? value : null;
+	};
+	const set = phrase.match(/^(?:set (?:the )?volume(?: to)?|volume to) (.+)$/);
+	if (set) {
+		const value = amount(set[1]);
+		return value === null ? null : { action: "WORKOUT_VOLUME_SET", value };
+	}
+	for (const action of ["WORKOUT_VOLUME_UP", "WORKOUT_VOLUME_DOWN"]) {
+		const prefix = fixedPhrases.get(action).find((alias) => phrase.startsWith(`${alias} `));
+		if (!prefix) continue;
+		const value = amount(phrase.slice(prefix.length + 1).replace(/^by /, ""));
+		if (value > 0) return { action, value };
+	}
+	return null;
+}
+
 function commandRequest (transcript) {
 	return spokenRequest(transcript).replace(/^(?:can|could|would) you\s+(?:please\s+)?/i, "");
 }
@@ -221,6 +264,10 @@ function matchDictationPrefix (request) {
 }
 
 function dictatedCommand (action, value) {
+	if (action === "SEARCH_CURRENT_SITE") {
+		const site = value.match(/^(.+?)\s+(?:on|in)\s+(you\s*tube|google)[.!?]*$/i);
+		if (site) return { action: /^g/i.test(site[2]) ? "SEARCH_GOOGLE" : "SEARCH_YOUTUBE", value: site[1] };
+	}
 	const query = action === "PLAY_YOUTUBE" ? value.replace(/\s+on\s+you\s*tube[.!?]*$/i, "").trim() : value;
 	if (action === "PLAY_YOUTUBE" && /^(?:result(?:\s+number)?|number)\s+\w+[.!?]*$/i.test(query)) return null;
 	return query || ["SEARCH_CURRENT_SITE", "TYPE_TEXT", "ADD_EVENT", "REMOVE_EVENT"].includes(action) ? { action, value: query } : null;
@@ -230,12 +277,19 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	if (transcript.includes("[unk]")) return null;
 	const request = commandRequest(transcript);
 	if (negation.test(request)) return null;
-	const phrase = normalizeSpeech(request).replace(/ please$/, "").replace(/\bwork out\b/g, "workout");
+	const phrase = normalizeSpeech(request).replace(/ please$/, "").replace(/\bwork out\b/g, "workout")
+		.replace(/\bwhats\b/g, "what s");
+	const mediaPhrase = withoutYouTubeSuffix(phrase).replace(/\b(?:the )?(?:you ?tube|video|workout) volume\b/g, "the volume");
+	const simpleVolume = mediaPhrase.replace(/ (?:a little(?: bit)?|a bit)$/, "");
 	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
-		if (phrases.includes(phrase) || (scrollActions.includes(action) && phrases.includes(withoutYouTubeSuffix(phrase)))) return action;
+		if (phrases.includes(phrase)
+			|| ((scrollActions.includes(action) || action === "PAUSE_WORKOUT" || action === "RESUME_WORKOUT") && phrases.includes(mediaPhrase))
+			|| (Object.hasOwn(volumeActions, action) && phrases.includes(simpleVolume))) return action;
 	}
+	const volume = volumeCommand(mediaPhrase);
+	if (volume) return volume;
 	const number = /^(?:play|watch|choose|select) /.test(phrase) && choiceNumber(phrase);
 	if (number > 0) return { action: "PLAY_YOUTUBE_RESULT", value: number };
 
@@ -254,6 +308,8 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 
 function helpExample (action, resultNumber = 2) {
 	if (action === "PLAY_YOUTUBE_RESULT") return `play number ${numbers[resultNumber] ?? resultNumber}`;
+	if (action === "WORKOUT_VOLUME_SET") return "set the volume to fifty percent";
+	if (action === "CALENDAR_DAY") return "what’s on Friday?";
 	return fixedPhrases.get(action)?.[0] ?? localPhrases.get(action)?.[0]?.replace(/what s /, "what’s ").replace(/how s /, "how’s ")
 		?? dictationCommands.find((entry) => entry.action === action)?.example
 		?? legacyHelp.get(action);
@@ -307,4 +363,4 @@ function interpretUtterance ({ text, result, dictation, dictationWords }) {
 	return { command, request };
 }
 
-module.exports = { choiceNumber, commandGrammar, fixedActions, helpExample, interpretUtterance, matchCommand, normalizeSpeech, spokenNumber, wakePhrases };
+module.exports = { choiceNumber, commandGrammar, fixedActions, helpExample, interpretUtterance, matchCommand, normalizeSpeech, spokenNumber, volumeActions, wakePhrases };

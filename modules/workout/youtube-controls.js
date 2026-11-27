@@ -1,15 +1,60 @@
 const { setTimeout: delay } = require("node:timers/promises");
 
 // These functions run in the managed browser. Keep their origin checks inside the page.
-function controlVideo (action, expectedId) {
+function controlVideo (action, expectedId, value) {
 	if (location.origin !== "https://www.youtube.com") return null;
-	const id = location.pathname === "/watch" ? new URL(location.href).searchParams.get("v")
-		: location.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
+	const shortId = location.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
+	const id = location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") : shortId;
 	if (!id || (expectedId && id !== expectedId)) return null;
-	const video = document.querySelector("video.html5-main-video");
+	const video = (shortId && document.querySelector("ytd-reel-video-renderer[is-active] video.html5-main-video"))
+		|| document.querySelector("video.html5-main-video");
 	if (!video) return null;
-	const playerId = video.closest?.("#movie_player")?.getVideoData?.()?.video_id;
-	if (playerId && playerId !== id) return null;
+	const player = video.closest?.("#movie_player, .html5-video-player");
+	const playerId = player?.getVideoData?.()?.video_id;
+	const volumeAction = action.startsWith("volume-") || action === "mute" || action === "unmute";
+	if (playerId && playerId !== id && (expectedId || !volumeAction)) return null;
+	if (volumeAction) {
+		// YouTube can control volume separately from the video element.
+		const playerVolume = player?.getVolume?.();
+		const playerMuted = player?.isMuted?.();
+		const playerControlsVolume = Number.isFinite(playerVolume) && typeof player.setVolume === "function";
+		const playerControlsMute = typeof playerMuted === "boolean" && typeof player.mute === "function" && typeof player.unMute === "function";
+		const volume = Math.round(playerControlsVolume ? playerVolume : video.volume * 100);
+		const muted = playerControlsMute ? playerMuted : Boolean(video.muted);
+		if (!Number.isFinite(volume)) return null;
+		if (action === "volume-status") return { id, volume, muted };
+
+		let targetVolume = volume;
+		let targetMuted = muted;
+		const step = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 10;
+		switch (action) {
+			case "volume-up": targetVolume += step; targetMuted = false; break;
+			case "volume-down": targetVolume -= step; break;
+			case "volume-set":
+				if (!Number.isFinite(value)) return null;
+				targetVolume = value;
+				if (value > 0) targetMuted = false;
+				break;
+			case "mute": targetMuted = true; break;
+			case "unmute": targetMuted = false; break;
+			default: return null;
+		}
+		targetVolume = Math.min(100, Math.max(0, Math.round(targetVolume)));
+		try {
+			if (targetVolume !== volume) {
+				if (playerControlsVolume) player.setVolume(targetVolume);
+				else video.volume = targetVolume / 100;
+			}
+			if (targetMuted !== muted) {
+				if (!playerControlsMute) video.muted = targetMuted;
+				else if (targetMuted) player.mute();
+				else player.unMute();
+			}
+		} catch {
+			// Read back the outcome even if the player threw during the request.
+		}
+		return { id, volume: targetVolume, muted: targetMuted, changed: targetVolume !== volume || targetMuted !== muted };
+	}
 	switch (action) {
 		case "play":
 			if (video.paused) video.play().catch(() => {});
@@ -17,8 +62,6 @@ function controlVideo (action, expectedId) {
 		case "pause": video.pause(); break;
 		case "rewind": video.currentTime = Math.max(0, video.currentTime - 30); break;
 		case "advance": video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 30); break;
-		case "volume-up": video.volume = Math.min(1, video.volume + 0.1); video.muted = false; break;
-		case "volume-down": video.volume = Math.max(0, video.volume - 0.1); break;
 	}
 	return {
 		id,
@@ -169,6 +212,24 @@ async function waitForYouTubeResults (read, query, signal) {
 }
 
 async function verifyYouTubePlayback (read, action, signal, stillOpen) {
+	if (action.startsWith("volume-") || action === "mute" || action === "unmute") {
+		let requested;
+		for (let attempt = 0; attempt < 6; attempt++) {
+			if (signal?.aborted || !stillOpen()) return false;
+			const state = await read(requested ? "volume-status" : action).catch(() => null);
+			if (signal?.aborted || !stillOpen()) return false;
+			if (state) {
+				if (action === "volume-status") return { volume: state.volume, muted: state.muted, changed: false };
+				if (requested && state.id !== requested.id) return false;
+				if (requested && state.volume === requested.volume && state.muted === requested.muted) {
+					return { volume: state.volume, muted: state.muted, changed: requested.changed };
+				}
+				requested ??= state;
+			}
+			if (attempt < 5) await delay(180, undefined, { signal });
+		}
+		return false;
+	}
 	const until = Date.now() + 10_000;
 	let previous;
 	do {

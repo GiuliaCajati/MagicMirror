@@ -6,7 +6,7 @@ const { focusDictationFieldScript } = require("./browser-dictation.js");
 
 const YOUTUBE_ORIGIN = youtubePage().origin;
 const NAVIGATION_ORIGINS = new Set([YOUTUBE_ORIGIN, "https://consent.youtube.com", "https://consent.google.com"]);
-const VIDEO_CONTROLS = new Set(["play", "pause", "rewind", "advance", "volume-up", "volume-down"]);
+const VIDEO_CONTROLS = new Set(["play", "pause", "rewind", "advance", "volume-up", "volume-down", "volume-set", "mute", "unmute"]);
 
 class YouTubePanel {
 	attach (window, electron, mirrorUrl, onError) {
@@ -19,7 +19,7 @@ class YouTubePanel {
 			open: (request, bounds) => this.open(request, bounds),
 			resize: (bounds) => this.resize(bounds),
 			close: () => this.close(),
-			control: (action) => this.control(action)
+			control: (action, value) => this.control(action, value)
 		};
 		for (const [action, handler] of Object.entries(handlers)) {
 			contents.ipc.on(`workout-youtube:${action}`, (event, ...args) => {
@@ -140,9 +140,9 @@ class YouTubePanel {
 		if (bounds) this.view.setBounds(bounds);
 	}
 
-	control (action) {
+	control (action, value) {
 		if (!this.view || !VIDEO_CONTROLS.has(action)) return;
-		this.evaluate(this.view, controlVideo, [action], action === "play").catch(() => {});
+		this.evaluate(this.view, controlVideo, [action, null, value ?? null], ["play", "volume-up", "volume-set", "unmute"].includes(action)).catch(() => {});
 	}
 
 	screen () {
@@ -173,10 +173,11 @@ class YouTubePanel {
 		return waitForYouTubeResults(() => this.results("label", null, signal), query, signal);
 	}
 
-	controlYouTube (action, expectedId, signal) {
+	controlYouTube (action, expectedId, signal, value) {
 		const view = this.view;
 		return verifyYouTubePlayback(
-			() => this.evaluate(view, controlVideo, [action, expectedId ?? null], action === "play"),
+			(requestedAction = action) => this.evaluate(view, controlVideo, [requestedAction, expectedId ?? null, value ?? null],
+				["play", "volume-up", "volume-set", "unmute"].includes(requestedAction)),
 			action, signal, () => Boolean(view && view === this.view)
 		);
 	}

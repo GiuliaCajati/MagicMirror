@@ -114,6 +114,25 @@ class WakeRecognitionTest(unittest.TestCase):
         self.assertFalse(self.recognizer.dialogue_followup)
         self.assertEqual(self.recognizer.followup_until, 0)
 
+    def test_command_followup_keeps_its_deadline_across_background_speech(self):
+        self.recognizer.commands = Mock()
+        self.recognizer.dictation = Mock()
+        self.recognizer.dictation.AcceptWaveform.return_value = True
+        for decoder in (self.recognizer.commands, self.recognizer.dictation):
+            decoder.Result.side_effect = [
+                json.dumps({"text": phrase, "result": self.words(phrase, [1, 1])})
+                for phrase in ("background speech", "volume up")
+            ]
+        self.recognizer.set_mode("C")
+        deadline = self.recognizer.followup_until
+        self.assertTrue(self.recognizer.accept(bytes(3200))["dialogueContinuation"])
+        utterance = self.recognizer.accept(bytes(3200))
+        self.assertEqual(utterance["dictation"], "volume up")
+        self.assertTrue(utterance["dialogueContinuation"])
+        self.assertEqual(self.recognizer.followup_until, deadline)
+        self.recognizer.total_bytes = deadline
+        self.assertEqual(self.recognizer.accept(bytes(3200)), {"followupTimedOut": True, "dialogue": True})
+
 
 if __name__ == "__main__":
     unittest.main()
