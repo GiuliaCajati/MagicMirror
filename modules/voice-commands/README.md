@@ -35,7 +35,7 @@ Restart MagicMirror and say **Hey Magic, help**. Piper uses the Lessac English v
 
 ### Hearing the wake phrase across the room
 
-From where you normally stand, say **Hey Magic** by itself and look for **Listening…** before giving a command. The existing local Vosk decoders can confirm the wake phrase when they agree on the wake words and their timing. Check `wpctl status` on the Pi to confirm the reSpeaker is the default **source**.
+From where you normally stand, say **Hey Magic** by itself and look for **Say a command** before giving a command. The existing local Vosk decoders can confirm the wake phrase when they agree on the wake words and their timing. Check `wpctl status` on the Pi to confirm the reSpeaker is the default **source**.
 
 If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
