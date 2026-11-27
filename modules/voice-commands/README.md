@@ -37,14 +37,18 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Open YouTube                                  | Opens YouTube in the Pi's default browser                                                  |
 | Search YouTube for 20-minute beginner Pilates | Searches YouTube for the full dictated request                                             |
 | Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
+| Restart / restart the mirror                  | Restarts MagicMirror when launched through Electron or PM2                                 |
+| Reboot                                        | Restarts the entire Pi                                                                     |
 
 Voice playback controls apply to the mirror's embedded YouTube workout player. Videos you open from the YouTube website in the desktop browser use that browser's controls.
+
+Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
 
 The existing `url` and `smileUrl` settings supply the default and smile workouts. To add spoken names, add a `savedWorkouts` object to the workout module's config. Set each property to an existing YouTube video or playlist URL. For example, setting a property named `morning Pilates` makes it available with “Hey Magic, play my morning Pilates.”
 
 ## Optional YouTube and Ollama settings
 
-For basic commands and browser search, no credentials are needed. With no API key, YouTube opens its results page in the Pi's default browser. If you enable the YouTube Data API v3 in a Google Cloud project and create an API key, the mirror shows up to three embeddable video titles and accepts numbered selections. It opens the results page if the API call fails or returns no playable results.
+Opening YouTube, searching in the Pi's browser, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below. The mirror uses the key to look up public titles. YouTube applies its usual sign-in requirements to individual videos. If the API call fails or returns no playable results, the mirror opens the browser results page.
 
 Keep optional settings outside the checkout. Create a private environment file as the mirror user.
 

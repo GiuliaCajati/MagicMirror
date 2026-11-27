@@ -105,4 +105,19 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text, result, dictation, dictationWords }).command)
 			.toEqual({ action: "SEARCH_YOUTUBE", value: "twenty minute beginner pilates" });
 	});
+
+	it.each([
+		["restart", "RESTART_MIRROR"],
+		["restart the mirror", "RESTART_MIRROR"],
+		["reboot", "REBOOT_PI"],
+		["reboot the pie", "REBOOT_PI"]
+	])("matches the wake-addressed system request %j", (dictation, command) => {
+		expect(interpretUtterance({ dictation }).command).toBe(command);
+		expect(interpretUtterance({ text: dictation }).command).toBeNull();
+	});
+
+	it("requires the actual wake-addressed dictation to match a system command", () => {
+		expect(interpretUtterance({ text: "hey magic reboot", dictation: "do not reboot" }).command).toBeNull();
+		expect(interpretUtterance({ text: "hey magic restart", dictation: "restart the video" }).command).toBeNull();
+	});
 });

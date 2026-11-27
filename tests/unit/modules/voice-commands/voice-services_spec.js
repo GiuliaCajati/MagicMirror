@@ -13,13 +13,16 @@ afterEach(() => {
 
 /**
  * Load the voice helper with the MagicMirror-specific helper factory stubbed.
+ * @param {object} runtime Process object used by the helper.
+ * @param {object} dependencies Module overrides for the helper.
  * @returns {object} Voice helper with captured notifications and browser launches.
  */
-function setupHelper () {
+function setupHelper (runtime = process, dependencies = {}) {
 	const realRequire = createRequire(helperPath);
 	const module = {};
-	const load = new Function("require", "module", "__dirname", readFileSync(helperPath, "utf8"));
-	load((name) => (name === "node_helper" ? { create: (definition) => definition } : realRequire(name)), module, "/tmp");
+	const load = new Function("require", "module", "__dirname", "process", readFileSync(helperPath, "utf8"));
+	const imports = { node_helper: { create: (definition) => definition }, ...dependencies };
+	load((name) => imports[name] ?? realRequire(name), module, "/tmp", runtime);
 	const helper = module.exports;
 	helper.sendSocketNotification = vi.fn();
 	helper.openYouTubePage = vi.fn();
@@ -30,6 +33,48 @@ function setupHelper () {
 }
 
 describe("voice command services", () => {
+	it("relaunches the Electron desktop once when restart is repeated", async () => {
+		const app = { relaunch: vi.fn(), quit: vi.fn() };
+		const runtime = { platform: "linux", versions: { electron: "42" }, env: {} };
+		const helper = setupHelper(runtime, { electron: { app } });
+		await helper.handleUtterance({ dictation: "restart the mirror" });
+		await helper.handleUtterance({ dictation: "restart" });
+		expect(app.relaunch).toHaveBeenCalledTimes(1);
+		expect(app.relaunch).toHaveBeenCalledBefore(app.quit);
+		expect(app.quit).toHaveBeenCalledTimes(1);
+		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+	});
+
+	it("restarts only its own PM2 app and uses systemd for an explicit Pi reboot", async () => {
+		const execFile = vi.fn();
+		const runtime = { platform: "linux", versions: { electron: "42" }, env: { pm_id: "12" } };
+		const helper = setupHelper(runtime, { "node:child_process": { execFile } });
+		await helper.handleUtterance({ dictation: "restart" });
+		expect(execFile).toHaveBeenCalledWith("pm2", ["restart", "12"], { timeout: 10_000 }, expect.any(Function));
+
+		const rebootHelper = setupHelper(runtime, { "node:child_process": { execFile } });
+		await rebootHelper.handleUtterance({ dictation: "reboot the pi" });
+		expect(execFile).toHaveBeenLastCalledWith("systemctl", ["--no-ask-password", "reboot"], { timeout: 10_000 }, expect.any(Function));
+	});
+
+	it("keeps system actions out of Ollama and browser notifications", async () => {
+		const helper = setupHelper();
+		const systemCommand = vi.spyOn(helper, "runSystemCommand");
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: () => Promise.resolve({ response: JSON.stringify({ action: "REBOOT_PI" }) })
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		helper.socketNotificationReceived("REBOOT_PI");
+		await helper.handleUtterance({ text: "reboot the pi" });
+		expect(fetchMock).not.toHaveBeenCalled();
+		await helper.handleUtterance({ dictation: "could you power cycle it" });
+		const [, options] = fetchMock.mock.calls[0];
+		expect(JSON.parse(options.body).system).not.toMatch(/REBOOT_PI|RESTART_MIRROR/);
+		expect(systemCommand).not.toHaveBeenCalled();
+		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+	});
+
 	it("runs local commands immediately while Ollama is unavailable", async () => {
 		const helper = setupHelper();
 		const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to connect"));

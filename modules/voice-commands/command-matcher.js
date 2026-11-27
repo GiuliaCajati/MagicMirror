@@ -27,6 +27,16 @@ const fixedPhrases = new Map([
 	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds"]],
 	["OPEN_YOUTUBE", ["open youtube", "open you tube"]]
 ]);
+const systemPhrases = new Map([
+	["restart", "RESTART_MIRROR"],
+	["restart the mirror", "RESTART_MIRROR"],
+	["restart magic mirror", "RESTART_MIRROR"],
+	["reboot", "REBOOT_PI"],
+	["reboot the pi", "REBOOT_PI"],
+	["reboot the pie", "REBOOT_PI"],
+	["reboot the raspberry pi", "REBOOT_PI"],
+	["reboot the raspberry pie", "REBOOT_PI"]
+]);
 const resultPhrases = [
 	["play the first one", "play number one", "play number 1"],
 	["play the second one", "play number two", "play number 2"],
@@ -47,6 +57,7 @@ for (const [target, targetActions] of Object.entries(actions)) {
 const spokenCommands = [
 	...commandGrammar.slice(1),
 	...Array.from(fixedPhrases.values()).flat(),
+	...systemPhrases.keys(),
 	...resultPhrases.flat(),
 	...openEndedPrefixes.map((prefix) => `${prefix} [unk]`)
 ].filter((phrase) => !/\d/.test(phrase));
@@ -134,9 +145,12 @@ function interpretUtterance ({ text, result, dictation, dictationWords }) {
 		const constrained = text ? matchCommand(text, result) : null;
 		return { command: legacyActions.includes(constrained) ? constrained : null };
 	}
+	const request = spokenRequest(dictation);
+	const systemCommand = systemPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));
+	if (systemCommand) return { command: systemCommand };
+
 	// An explicit wake lets the constrained decoder accept a less certain command.
 	const constrained = text ? matchCommand(text, result, 0.65) : null;
-	const request = spokenRequest(dictation);
 	const fixed = fixedActions.includes(constrained) || constrained?.action === "PLAY_YOUTUBE_RESULT";
 	const command = matchCommand(request) ?? (fixed ? constrained : recoverDictatedArgument(text, result, dictationWords));
 	return { command, request };

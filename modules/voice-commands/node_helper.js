@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
@@ -60,6 +60,10 @@ module.exports = NodeHelper.create({
 		if (!localCommand && !(request && MM_OLLAMA_URL && MM_OLLAMA_MODEL)) return;
 
 		this.pendingCommand?.abort();
+		if (localCommand === "RESTART_MIRROR" || localCommand === "REBOOT_PI") {
+			this.runSystemCommand(localCommand);
+			return;
+		}
 		this.pendingCommand = new AbortController();
 		const { signal } = this.pendingCommand;
 		const command = localCommand ?? await askOllama(request, MM_OLLAMA_URL, MM_OLLAMA_MODEL, signal);
@@ -80,6 +84,33 @@ module.exports = NodeHelper.create({
 			return;
 		}
 		this.sendSocketNotification("VOICE_COMMAND", command);
+	},
+
+	runSystemCommand (command) {
+		if (process.platform !== "linux" || this.systemCommandInProgress) return;
+		if (command === "REBOOT_PI") {
+			this.runSystemTool("systemctl", ["--no-ask-password", "reboot"], "reboot the Pi");
+			return;
+		}
+		if (command !== "RESTART_MIRROR") return;
+		if (/^\d+$/.test(process.env.pm_id ?? "")) {
+			this.runSystemTool("pm2", ["restart", process.env.pm_id], "restart MagicMirror");
+		} else if (process.versions.electron) {
+			const { app } = require("electron");
+			app.relaunch();
+			this.systemCommandInProgress = true;
+			app.quit();
+		} else {
+			Log.warn("Voice commands can restart MagicMirror when launched with Electron or PM2.");
+		}
+	},
+
+	runSystemTool (executable, args, action) {
+		this.systemCommandInProgress = true;
+		execFile(executable, args, { timeout: 10_000 }, (error) => {
+			this.systemCommandInProgress = false;
+			if (error) Log.warn(`Voice commands could not ${action}: ${error.message}`);
+		});
 	},
 
 	openYouTubePage (query) {
