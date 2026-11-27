@@ -80,6 +80,8 @@ describe("mirror voice commands", () => {
 			"hey magic search you tube for [unk]",
 			"hey magic search for [unk]",
 			"hey magic search google for [unk]",
+			"hey magic type",
+			"hey magic type [unk]",
 			"hey magic open chat g p t",
 			"hey magic close all open windows",
 			"hey magic play [unk]",
@@ -102,6 +104,7 @@ describe("mirror voice commands", () => {
 		["Hey Magic, open YouTube and search for beginner Pilates", "SEARCH_YOUTUBE", "beginner Pilates"],
 		["Hey Magic, Google Raspberry Pi accessories", "SEARCH_GOOGLE", "Raspberry Pi accessories"],
 		["Hey Magic, could you look up C++ references?", "SEARCH_GOOGLE", "C++ references?"],
+		["Hey Magic, type Ask for C++ tips & café ideas!", "TYPE_TEXT", "Ask for C++ tips & café ideas!"],
 		["Hey Magic, show YouTube results for beginner Pilates", "SHOW_YOUTUBE_RESULTS", "beginner Pilates"],
 		["play my morning Pilates", "PLAY_SAVED_WORKOUT", "morning Pilates"],
 		["Hey Magic, play Florence + the Machine on YouTube", "PLAY_YOUTUBE", "Florence + the Machine"],
@@ -172,6 +175,14 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ dictation, searchContinuation: true }).command)
 			.toEqual({ action: "SEARCH_CURRENT_SITE", value: dictation });
 		expect(interpretUtterance({ text: dictation }).command).toBeNull();
+	});
+
+	it("treats the next phrase after a bare type request as literal text", () => {
+		expect(interpretUtterance({ dictation: "close all open windows", typeContinuation: true }).command)
+			.toEqual({ action: "TYPE_TEXT", value: "close all open windows" });
+		expect(interpretUtterance({ dictation: "type" }).command).toBeNull();
+		expect(interpretUtterance({ text: "type close all open windows" }).command).toBeNull();
+		expect(interpretUtterance({ dictation: "don't type hello" }).command).toBeNull();
 	});
 
 	it("arms Phone a Friend as a local wake-addressed command", () => {

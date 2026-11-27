@@ -28,9 +28,10 @@ function setupHelper (runtime = process, dependencies = {}) {
 		play: vi.fn().mockResolvedValue(undefined),
 		searchCurrent: vi.fn().mockResolvedValue(undefined),
 		searchGoogleIfActive: vi.fn().mockResolvedValue(false),
+		typeText: vi.fn().mockResolvedValue(true),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
-	const youtubePanel = { available: false, opened: false };
+	const youtubePanel = { available: false, opened: false, typeText: vi.fn().mockResolvedValue(true) };
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
 	const speakReply = vi.fn().mockResolvedValue(undefined);
 	const imports = {
@@ -191,6 +192,38 @@ describe("voice command services", () => {
 			action: "OPEN_YOUTUBE_PANEL",
 			value: { action: "search", query: "chair yoga" }
 		});
+	});
+
+	it("types literal text locally in the active managed browser or YouTube pane", async () => {
+		const helper = setupHelper();
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const text = "C++ & Pilates — café!";
+
+		await helper.handleRecognition({ dictation: `type ${text}` });
+		expect(helper.publicYouTube.typeText).toHaveBeenCalledExactlyOnceWith(text, expect.any(AbortSignal));
+		helper.youtubePanel.opened = true;
+		helper.youtubePanel.available = true;
+		await helper.handleRecognition({ dictation: "", awaiting: "type" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "type", text: "" });
+		await helper.handleRecognition({ dictation: "close all open windows", typeContinuation: true });
+		expect(helper.youtubePanel.typeText).toHaveBeenCalledExactlyOnceWith("close all open windows", expect.any(AbortSignal));
+		expect(helper.publicYouTube.typeText).toHaveBeenCalledTimes(1);
+		expect(helper.publicYouTube.close).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("shows guidance when the active pane has no text field", async () => {
+		const helper = setupHelper();
+		helper.youtubePanel.opened = true;
+		helper.youtubePanel.typeText.mockResolvedValue(false);
+		await helper.handleRecognition({ dictation: "type hello" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "type-unavailable",
+			text: "Open a page or focus a text field, then try again."
+		});
+		expect(helper.publicYouTube.typeText).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 	});
 
 	it("closes all mirror panels and the managed browser locally on a wake-addressed request", async () => {

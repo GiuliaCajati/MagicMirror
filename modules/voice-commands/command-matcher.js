@@ -75,6 +75,7 @@ const dictationCommands = [
 		prefixes: ["search for", "search"],
 		pattern: /^search(?:\s+for)?(?=\s|$)/i
 	},
+	{ action: "TYPE_TEXT", prefixes: ["type"], pattern: /^type(?=\s|$)/i },
 	{
 		action: "SHOW_YOUTUBE_RESULTS",
 		prefixes: ["show youtube results for", "show you tube results for"],
@@ -103,7 +104,7 @@ const spokenCommands = [
 	...Array.from(fixedPhrases.values()).flat(),
 	...localOnlyPhrases.keys(),
 	...resultPhrases.flat(),
-	"search", "search for",
+	"search", "search for", "type",
 	...dictationCommands.flatMap(({ prefixes }) => prefixes.map((prefix) => `${prefix} [unk]`))
 ].filter((phrase) => !/\d|\b(?:chatgpt|gpt)\b/.test(phrase));
 for (const wake of wakePhrases) {
@@ -200,17 +201,19 @@ function recoverDictatedArgument (text, words = [], dictationWords = [], minimum
 	return dictatedCommand(openEnded.action, value);
 }
 
-function interpretUtterance ({ text, result, dictation, dictationWords, searchContinuation }) {
+function interpretUtterance ({ text, result, dictation, dictationWords, searchContinuation, typeContinuation }) {
 	if (dictation === undefined) {
 		const constrained = text ? matchCommand(text, result) : null;
 		return { command: legacyActions.includes(constrained) ? constrained : null };
 	}
-	if (searchContinuation) {
+	if (searchContinuation || typeContinuation) {
 		const value = dictation.trim();
-		return { command: value ? { action: "SEARCH_CURRENT_SITE", value } : null };
+		const action = typeContinuation ? "TYPE_TEXT" : "SEARCH_CURRENT_SITE";
+		return { command: value ? { action, value } : null };
 	}
 	const request = spokenRequest(dictation);
 	if (negation.test(commandRequest(request))) return { command: null };
+	if (/^type[.!?]*$/i.test(commandRequest(request))) return { command: null };
 	const localCommand = localOnlyPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));
 	if (localCommand) return { command: localCommand };
 	// The closed grammar can recover the assistant wake command without sending it to Ollama.

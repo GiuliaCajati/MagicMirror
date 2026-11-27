@@ -25,6 +25,8 @@ Module.register("voice-commands", {
 		const labels = {
 			listening: "Listening…",
 			search: "Say your search",
+			type: "Say what to type",
+			"type-unavailable": "No text field available",
 			command: "Say a command",
 			heard: "Heard",
 			"assistant-listening": "Listening…",

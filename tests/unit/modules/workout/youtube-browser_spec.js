@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 import WorkoutBrowser from "../../../../modules/workout/youtube-browser";
 
@@ -36,21 +37,45 @@ function makeChromium (url, requests, evaluate = () => false, exitOnClose = true
 		const request = JSON.parse(String(chunk).slice(0, -1));
 		requests.push(request);
 		let result = {};
+		let error;
 		if (request.method === "Target.getTargets") {
 			result = { targetInfos: listed ? [otherTab, youtubeTab] : [youtubeTab] };
 			listed = true;
 		}
 		if (request.method === "Target.getTargetInfo") result = { targetInfo: youtubeTab };
 		if (request.method === "Target.attachToTarget") result = { sessionId: "youtube-session" };
-		if (request.method === "Runtime.evaluate") result = { result: { value: evaluate(request.params.expression) } };
+		if (request.method === "Page.getFrameTree") result = { frameTree: { frame: { id: "main-frame", url: youtubeTab.url } } };
+		if (request.method === "Page.createIsolatedWorld") result = { executionContextId: 123 };
+		if (request.method === "Runtime.evaluate") {
+			try {
+				result = { result: { value: evaluate(request.params.expression) } };
+			} catch (exception) {
+				error = { message: exception.message };
+			}
+		}
 		if (request.method === "Page.navigate") youtubeTab.url = request.params.url;
-		const reply = `${JSON.stringify({ id: request.id, result })}\0`;
+		const reply = `${JSON.stringify({ id: request.id, result, error })}\0`;
 		output.write(reply.slice(0, 4));
 		output.write(reply.slice(4));
 		if (exitOnClose && request.method === "Browser.close") child.emit("close", 0);
 	});
 	queueMicrotask(() => child.emit("spawn"));
 	return child;
+}
+
+/**
+ * Create a loaded document with measurable test fields for the isolated focus script.
+ * @param {string} url Document URL.
+ * @param {string} html Document markup.
+ * @returns {Window} The browser globals for the evaluation.
+ */
+function makePage (url, html) {
+	const { window } = new JSDOM(html, { url, runScripts: "outside-only" });
+	Object.defineProperty(window.document, "readyState", { value: "complete" });
+	for (const field of window.document.querySelectorAll("input, textarea, [contenteditable]")) {
+		field.getClientRects = () => [{}];
+	}
+	return window;
 }
 
 describe("public mirror Chromium launcher", () => {
@@ -173,6 +198,126 @@ describe("public mirror Chromium launcher", () => {
 		expect(launch).toHaveBeenCalledTimes(1);
 		const navigations = requests.filter(({ method }) => method === "Page.navigate");
 		expect(navigations.map(({ params }) => params.url)).toEqual([googleResults, chatGPTPage, homePage]);
+	});
+
+	it.each([
+		["open", homePage, "<input name=\"search_query\">"],
+		["openGoogle", googlePage, "<textarea name=\"q\"></textarea>"],
+		["openChatGPT", chatGPTPage, "<div id=\"prompt-textarea\" tabindex=\"0\" contenteditable=\"true\"></div>"]
+	])("types literal dictation into the primary field after %s without submitting", async (open, url, html) => {
+		const requests = [];
+		const window = makePage(url, html);
+		const field = window.document.body.firstElementChild;
+		if (field.hasAttribute("contenteditable")) Object.defineProperty(field, "isContentEditable", { value: true });
+		const launch = vi.fn(() => makeChromium(url, requests, (expression) => window.eval(expression)));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		const spoken = "A \"quoted\" title & <tag>";
+
+		expect(await browser.typeText(spoken)).toBe(false);
+		expect(launch).not.toHaveBeenCalled();
+		await browser[open]();
+		expect(await browser.typeText(spoken)).toBe(true);
+		expect(window.document.activeElement).toBe(field);
+		expect(requests).toContainEqual(expect.objectContaining({
+			method: "Target.attachToTarget",
+			params: { targetId: "youtube-tab", flatten: true }
+		}));
+		expect(requests).toContainEqual(expect.objectContaining({
+			method: "Runtime.evaluate",
+			params: expect.objectContaining({ contextId: 123 }),
+			sessionId: "youtube-session"
+		}));
+		expect(requests.filter(({ method }) => method.startsWith("Input."))).toEqual([expect.objectContaining({ method: "Input.insertText", params: { text: spoken }, sessionId: "youtube-session" })]);
+		expect(requests.map(({ method }) => method)).not.toContain("Page.navigate");
+		await browser.close();
+		expect(await browser.typeText(spoken)).toBe(false);
+		expect(launch).toHaveBeenCalledTimes(1);
+		window.close();
+	});
+
+	it("types only into a safe focused text field on another public site", async () => {
+		const url = "https://example.org/";
+		const requests = [];
+		const window = makePage(url, `
+			<textarea id="note"></textarea>
+			<form><input id="account"><input type="password" id="password"></form>
+			<input id="payment" autocomplete="cc-name">
+			<input id="verify" autocomplete="one-time-code">
+			<iframe id="frame"></iframe>
+		`);
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(url, requests, (expression) => window.eval(expression)),
+			home,
+			env
+		});
+		await browser.open();
+		expect(await browser.typeText(query)).toBe(false);
+		for (const id of ["account", "password", "payment", "verify", "frame"]) {
+			const field = window.document.getElementById(id);
+			field.focus();
+			expect(window.document.activeElement).toBe(field);
+			expect(await browser.typeText(query)).toBe(false);
+		}
+		window.document.getElementById("note").focus();
+		expect(await browser.typeText(query)).toBe(true);
+		expect(requests.filter(({ method }) => method.startsWith("Input."))).toHaveLength(1);
+		await browser.close();
+		window.close();
+	});
+
+	it("skips insertion when dictation is cancelled while locating a field", async () => {
+		const requests = [];
+		const controller = new AbortController();
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(homePage, requests, () => {
+				controller.abort();
+				return true;
+			}),
+			home,
+			env
+		});
+		await browser.open();
+		expect(await browser.typeText(query, controller.signal)).toBe(false);
+		expect(requests.map(({ method }) => method)).toContain("Runtime.evaluate");
+		expect(requests.map(({ method }) => method)).not.toContain("Input.insertText");
+		await browser.close();
+	});
+
+	it("returns false if navigation destroys the text field's execution context", async () => {
+		const requests = [];
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(homePage, requests, () => {
+				throw new Error("Cannot find context with specified id");
+			}),
+			home,
+			env
+		});
+		await browser.open();
+		expect(await browser.typeText(query)).toBe(false);
+		expect(requests.map(({ method }) => method)).not.toContain("Input.insertText");
+		await browser.close();
+	});
+
+	it.each([["openGoogle", googlePage], ["openChatGPT", chatGPTPage]])("shows typing status only while needed after %s", async (open, url) => {
+		const requests = [];
+		const window = makePage(url, "<main></main>");
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(url, requests, (expression) => window.eval(expression)),
+			home,
+			env
+		});
+		const badge = () => window.document.getElementById("magicmirror-voice-status");
+		await browser[open]();
+		await browser.showVoiceStatus("command");
+		expect(requests.map(({ method }) => method)).not.toContain("Runtime.evaluate");
+		await browser.showVoiceStatus("type");
+		expect(badge()?.textContent).toBe("Ready to type");
+		await browser.showVoiceStatus("type-unavailable");
+		expect(badge()?.textContent).toBe("Focus a text field");
+		await browser.showVoiceStatus("heard");
+		expect(badge()).toBeNull();
+		await browser.close();
+		window.close();
 	});
 
 	it("opens YouTube from Google for play and attempts to resume an existing watch page", async () => {

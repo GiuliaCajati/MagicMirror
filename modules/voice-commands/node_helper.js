@@ -87,8 +87,7 @@ module.exports = NodeHelper.create({
 			this.showFeedback(state, utterance.preview);
 			return;
 		}
-		if (utterance.awaiting === "search") this.showFeedback("search");
-		else if (utterance.awaiting === "command") this.showFeedback("command");
+		if (["search", "type", "command"].includes(utterance.awaiting)) this.showFeedback(utterance.awaiting);
 		else if (utterance.dictation) this.showFeedback("heard", utterance.dictation);
 		else if (this.feedbackState === "listening") this.showFeedback("clear");
 		await this.handleUtterance(utterance);
@@ -147,6 +146,12 @@ module.exports = NodeHelper.create({
 				if (!youtubePanel.available) return publicBrowser.searchCurrent(command.value);
 				if (!youtubePanel.opened && await publicBrowser.searchGoogleIfActive(command.value)) return;
 				return this.openYouTubePanel("search", command.value, signal);
+			case "TYPE_TEXT": {
+				const target = youtubePanel.opened ? youtubePanel : publicBrowser;
+				const typed = await target.typeText(command.value, signal);
+				if (!typed && !signal.aborted) this.showFeedback("type-unavailable", "Open a page or focus a text field, then try again.");
+				return;
+			}
 			case "PLAY_MEDIA":
 				return youtubePanel.available ? this.openYouTubePanel("play", undefined, signal) : publicBrowser.play();
 			case "PLAY_YOUTUBE":

@@ -18,7 +18,7 @@ MAX_PCM_SAMPLE = 32767
 PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
 ASSISTANT_SECONDS = 20
-SEARCH_PROMPTS = {"search", "search for"}
+DICTATION_PROMPTS = {"search": "search", "search for": "search", "type": "type"}
 
 
 def stop_recording(_signal, _frame):
@@ -72,7 +72,7 @@ class CommandRecognizer:
         self.dictation.SetWords(True)
         self.total_bytes = 0
         self.followup_until = 0
-        self.search_followup = False
+        self.dictation_followup = None
         self.assistant_until = 0
         self.next_preview = 0
         self.last_preview = None
@@ -128,24 +128,23 @@ class CommandRecognizer:
 
         request = " ".join(word["word"] for word in request_words)
         constrained_prompt = " ".join(word["word"] for word in command_words[2:]) if command_wake else ""
-        search_prompt = request in SEARCH_PROMPTS or (
-            constrained_prompt in SEARCH_PROMPTS
-            and len(request_words) <= len(constrained_prompt.split())
-        )
-        if addressed and (not request_words or search_prompt):
+        prompt = DICTATION_PROMPTS.get(request)
+        if not prompt and len(request_words) <= len(constrained_prompt.split()):
+            prompt = DICTATION_PROMPTS.get(constrained_prompt)
+        if addressed and (not request_words or prompt):
             self.followup_until = self.total_bytes + FOLLOWUP_SECONDS * BYTES_PER_SECOND
-            self.search_followup = search_prompt
+            self.dictation_followup = prompt
             result["dictation"] = ""
-            result["awaiting"] = "search" if search_prompt else "command"
+            result["awaiting"] = prompt or "command"
             return result
 
         result["dictation"] = request
         result["dictationWords"] = request_words
-        if not addressed and self.search_followup and request:
-            result["searchContinuation"] = True
+        if not addressed and self.dictation_followup and request:
+            result[f"{self.dictation_followup}Continuation"] = True
         if addressed or request_words or result["text"]:
             self.followup_until = 0
-            self.search_followup = False
+            self.dictation_followup = None
         return result
 
     def preview(self):
@@ -177,7 +176,7 @@ class CommandRecognizer:
         self.commands.Reset()
         self.dictation.Reset()
         self.followup_until = 0
-        self.search_followup = False
+        self.dictation_followup = None
         self.last_preview = None
         self.assistant_until = self.total_bytes + ASSISTANT_SECONDS * BYTES_PER_SECOND if mode == "Q" else 0
 

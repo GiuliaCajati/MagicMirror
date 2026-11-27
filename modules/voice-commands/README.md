@@ -47,6 +47,7 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Play                                                 | Resumes a video in the bottom section or opens YouTube there                               |
 | Play beginner Pilates on YouTube                     | Shows YouTube results for the requested title in the bottom section                        |
 | Search for beginner Pilates                          | Searches Google when Google is active and YouTube otherwise                                |
+| Type explain how a solar eclipse works               | Enters the words in the open mirror browser's text field                                   |
 | Back to the mirror                                   | Closes public YouTube and the mirror's browser                                             |
 | Close all open windows / close everything            | Closes the mirror's browser, YouTube, workout, and calendar panels                         |
 | Search YouTube for 20-minute beginner Pilates        | Shows YouTube results for the full dictated request in the bottom section                  |
@@ -61,6 +62,8 @@ The bottom workout section holds saved workouts, public YouTube pages, and video
 Google and ChatGPT use the dedicated Chromium window. When MagicMirror runs in server-only mode, public YouTube also uses that window. The window needs `chromium` or `chromium-browser` and uses an incognito session with its own data directory at `~/.config/magicmirror-public-youtube`. ChatGPT sign-in depends on your region and network. **Phone a friend** uses the mirror's local Ollama setup. [ChatGPT sign-in help](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page)
 
 Say **“Hey Magic, search for”** and then say the topic on its own within seven seconds. You can also say the whole request together. The short phrase searches Google when its tab is active and opens YouTube results otherwise. Say **“Google”** followed by a topic to choose Google directly. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay if you are upgrading an older installation.
+
+Open Google, ChatGPT, or YouTube, then say **“Hey Magic, type”** followed by your words. You can also wait for **Say what to type** and speak within seven seconds. The command inserts the recognized text at the cursor or in the page's main search or chat box. For another site in the same mirror tab, focus its text field first. Dictating leaves the text ready for you to review and send.
 
 After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. The submitted search appears in YouTube’s own search box.
 

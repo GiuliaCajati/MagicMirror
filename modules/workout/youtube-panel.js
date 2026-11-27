@@ -1,6 +1,7 @@
 "use strict";
 
 const { youtubePage } = require("./youtube-browser.js");
+const { focusDictationFieldScript } = require("./browser-dictation.js");
 
 const YOUTUBE_ORIGIN = youtubePage().origin;
 const NAVIGATION_ORIGINS = new Set([YOUTUBE_ORIGIN, "https://consent.youtube.com", "https://consent.google.com"]);
@@ -156,6 +157,23 @@ class YouTubePanel {
 		if (URL.parse(webContents.getURL())?.origin !== YOUTUBE_ORIGIN) return;
 		const script = `(${controlVideo.toString()})(${JSON.stringify(action)})`;
 		webContents.executeJavaScript(script, action === "play").catch(() => {});
+	}
+
+	async typeText (text, signal) {
+		const view = this.view;
+		if (!view || signal?.aborted) return false;
+		const { webContents } = view;
+		const url = webContents.getURL();
+		if (URL.parse(url)?.origin !== YOUTUBE_ORIGIN) return false;
+		try {
+			webContents.focus();
+			const focused = await webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: focusDictationFieldScript }]);
+			if (!focused || signal?.aborted || this.view !== view || webContents.isDestroyed() || webContents.getURL() !== url) return false;
+			await webContents.insertText(text);
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	dismiss (view) {

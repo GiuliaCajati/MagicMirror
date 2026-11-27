@@ -32,6 +32,9 @@ function makePanel () {
 			}),
 			setWindowOpenHandler: vi.fn(),
 			executeJavaScript: vi.fn().mockResolvedValue(undefined),
+			executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue(true),
+			focus: vi.fn(),
+			insertText: vi.fn().mockResolvedValue(undefined),
 			isDestroyed: vi.fn().mockReturnValue(false),
 			close: vi.fn()
 		});
@@ -100,6 +103,21 @@ describe("public YouTube workout panel", () => {
 		panel.open({ action: "search", query: "  Pilates & mobility #2 / https://example.test  " }, bounds);
 		const [view] = WebContentsView.mock.instances;
 		expect(view.webContents.loadURL).toHaveBeenCalledExactlyOnceWith("https://www.youtube.com/results?search_query=Pilates+%26+mobility+%232+%2F+https%3A%2F%2Fexample.test");
+	});
+
+	it("inserts dictation in the open YouTube view after confirming an editable field", async () => {
+		const { panel, WebContentsView } = makePanel();
+		const text = "C++ & Pilates — café!";
+		expect(await panel.typeText(text)).toBe(false);
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		expect(await panel.typeText(text)).toBe(true);
+		expect(webContents.focus).toHaveBeenCalledOnce();
+		expect(webContents.insertText).toHaveBeenCalledExactlyOnceWith(text);
+		expect(webContents.executeJavaScriptInIsolatedWorld.mock.calls[0][1][0].code).not.toContain(text);
+		webContents.executeJavaScriptInIsolatedWorld.mockResolvedValue(false);
+		expect(await panel.typeText("nothing to type here")).toBe(false);
+		expect(webContents.insertText).toHaveBeenCalledOnce();
 	});
 
 	it("honors a return to the current URL while another page is loading", () => {

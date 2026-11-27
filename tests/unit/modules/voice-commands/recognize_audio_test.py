@@ -90,6 +90,22 @@ class WakeRecognitionTest(unittest.TestCase):
         })
         self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
 
+    def test_type_prompt_captures_one_unaddressed_followup(self):
+        self.recognizer.commands = Mock()
+        self.recognizer.dictation = Mock()
+        self.recognizer.dictation.AcceptWaveform.return_value = True
+        transcripts = [("hey magic type", [1, 1, 1]), ("close all open windows", [1, 1, 1, 1]), ("background speech", [1, 1])]
+        for decoder in (self.recognizer.commands, self.recognizer.dictation):
+            decoder.Result.side_effect = [
+                json.dumps({"text": phrase, "result": self.words(phrase, scores)})
+                for phrase, scores in transcripts
+            ]
+        self.assertEqual(self.recognizer.accept(bytes(3200))["awaiting"], "type")
+        result = self.recognizer.accept(bytes(3200))
+        self.assertEqual(result["dictation"], "close all open windows")
+        self.assertTrue(result["typeContinuation"])
+        self.assertNotIn("dictation", self.recognizer.accept(bytes(3200)))
+
 
 if __name__ == "__main__":
     unittest.main()
