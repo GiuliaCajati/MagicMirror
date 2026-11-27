@@ -1,6 +1,6 @@
 "use strict";
 
-const { controlVideo } = require("./youtube-controls.js");
+const { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 const { youtubePage } = require("./youtube-browser.js");
 const { focusDictationFieldScript } = require("./browser-dictation.js");
 
@@ -126,6 +126,11 @@ class YouTubePanel {
 		contents.on("render-process-gone", () => this.dismiss(view));
 		this.view = view;
 		this.window.contentView.addChildView(view);
+		const labelResults = () => {
+			if (this.view === view && this.screen() === "youtube-results") this.results().catch(() => {});
+		};
+		contents.on("did-finish-load", labelResults);
+		contents.on("did-navigate-in-page", labelResults);
 		return view;
 	}
 
@@ -137,10 +142,43 @@ class YouTubePanel {
 
 	control (action) {
 		if (!this.view || !VIDEO_CONTROLS.has(action)) return;
-		const { webContents } = this.view;
-		if (URL.parse(webContents.getURL())?.origin !== YOUTUBE_ORIGIN) return;
-		const script = `(${controlVideo.toString()})(${JSON.stringify(action)})`;
-		webContents.executeJavaScript(script, action === "play").catch(() => {});
+		this.evaluate(this.view, controlVideo, [action], action === "play").catch(() => {});
+	}
+
+	screen () {
+		const contents = this.view?.webContents;
+		if (!contents || contents.isDestroyed()) return null;
+		return youtubeScreen(URL.parse(contents.getURL())) ?? "youtube";
+	}
+
+	async evaluate (view, fn, args, userGesture = false) {
+		const contents = view?.webContents;
+		if (!contents || this.view !== view || contents.isDestroyed() || contents.isLoadingMainFrame()
+			|| URL.parse(contents.getURL())?.origin !== YOUTUBE_ORIGIN) return null;
+		const script = `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
+		return contents.executeJavaScript(script, userGesture);
+	}
+
+	async submitSearchField () {
+		const query = await this.evaluate(this.view, searchFieldValue, [YOUTUBE_ORIGIN]);
+		return query ? { query, google: false } : null;
+	}
+
+	async results (action = "label", value, signal) {
+		if (signal?.aborted || this.screen() !== "youtube-results") return null;
+		return this.evaluate(this.view, visibleResults, [action, value ?? null], action === "select");
+	}
+
+	waitForResults (query, signal) {
+		return waitForYouTubeResults(() => this.results("label", null, signal), query, signal);
+	}
+
+	controlYouTube (action, expectedId, signal) {
+		const view = this.view;
+		return verifyYouTubePlayback(
+			() => this.evaluate(view, controlVideo, [action, expectedId ?? null], action === "play"),
+			action, signal, () => Boolean(view && view === this.view)
+		);
 	}
 
 	async typeText (text, signal) {

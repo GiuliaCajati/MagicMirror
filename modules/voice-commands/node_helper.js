@@ -151,14 +151,14 @@ module.exports = NodeHelper.create({
 				if (action === "TRY_AGAIN" && turn?.retry) return await turn.retry(signal);
 				if (turn) return await this.ask(turn.prompt || RESULT_HINT, turn.answer, signal, turn.retry);
 				if (action === "TRY_AGAIN") {
-					const screen = await publicBrowser.screen();
+					const screen = await this.youtubeTarget().screen();
 					if (screen === "google") return await this.promptGoogle(signal);
 					if (screen?.startsWith("youtube")) return await this.promptSearch(signal);
 				}
 				return await this.reply(this.lastReply ?? "There’s nothing to repeat.", signal);
 			}
-			if (answer) return await turn.answer(request ?? answer, signal);
-			if (!command && this.youtubeQuery && await publicBrowser.screen() === "youtube-results") {
+			if (answer) return await turn.answer(request ?? answer, signal, command);
+			if (!command && (this.youtubeQuery || youtubePanel.opened) && await this.youtubeTarget().screen() === "youtube-results") {
 				if (!signal.aborted) return await this.selectYouTube(choiceNumber(request) ?? request, signal);
 				return;
 			}
@@ -205,10 +205,8 @@ module.exports = NodeHelper.create({
 				this.closeYouTubePanel();
 				return publicBrowser.openChatGPT();
 			case "OPEN_YOUTUBE":
-				this.closeYouTubePanel();
 				this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
-				if (this.mirrorScreen === "workout") this.sendSocketNotification("VOICE_COMMAND", "STOP_WORKOUT");
-				await publicBrowser.open();
+				await this.openYouTube(undefined, signal);
 				return this.promptSearch(signal);
 			case "SEARCH_CURRENT_SITE":
 				return this.searchCurrent(value, signal);
@@ -216,7 +214,7 @@ module.exports = NodeHelper.create({
 				if (value) return this.typeText(value, signal);
 				return this.ask("Say what to type.", (text, nextSignal) => this.typeText(text, nextSignal), signal);
 			case "PLAY_YOUTUBE":
-				if (await publicBrowser.screen() === "youtube-results") return this.selectYouTube(value, signal);
+				if (await this.youtubeTarget().screen() === "youtube-results") return this.selectYouTube(value, signal);
 				return this.searchYouTube(value, signal);
 			case "SEARCH_YOUTUBE": return this.searchYouTube(value, signal);
 			case "SHOW_YOUTUBE_RESULTS": {
@@ -228,11 +226,11 @@ module.exports = NodeHelper.create({
 				return;
 			}
 			case "PLAY_YOUTUBE_RESULT":
-				if (await publicBrowser.screen() === "youtube-results") return this.selectYouTube(value, signal);
+				if (await this.youtubeTarget().screen() === "youtube-results") return this.selectYouTube(value, signal);
 				break;
 			case "SCROLL_UP":
 			case "SCROLL_DOWN": {
-				const results = await publicBrowser.results("scroll", action === "SCROLL_DOWN" ? 1 : -1, signal);
+				const results = await this.youtubeTarget().results("scroll", action === "SCROLL_DOWN" ? 1 : -1, signal);
 				if (!results) return this.reply("Open YouTube search results first.", signal);
 				return this.listenForResult(signal, results.count ? "" : "No numbered videos are visible.");
 			}
@@ -285,9 +283,10 @@ module.exports = NodeHelper.create({
 			}
 		}
 
-		if (videoActions[action] && await publicBrowser.screen() === "youtube-video") {
+		const target = this.youtubeTarget();
+		if (videoActions[action] && await target.screen() === "youtube-video") {
 			const control = videoActions[action];
-			const changed = await publicBrowser.controlYouTube(control, undefined, signal);
+			const changed = await target.controlYouTube(control, undefined, signal);
 			if (control === "play") return this.reply(changed ? "Playing." : "I couldn’t verify playback.", signal);
 			if (!changed) return this.reply("The video controls are unavailable.", signal);
 			return;
@@ -304,6 +303,25 @@ module.exports = NodeHelper.create({
 
 	closeYouTubePanel () {
 		if (youtubePanel.opened) this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_PANEL");
+	},
+
+	youtubeTarget () {
+		return youtubePanel.opened && youtubePanel.available ? youtubePanel : publicBrowser;
+	},
+
+	async openYouTube (query, signal) {
+		if (!youtubePanel.available) {
+			if (this.mirrorScreen === "workout") this.sendSocketNotification("VOICE_COMMAND", "STOP_WORKOUT");
+			await (query ? publicBrowser.open(query) : publicBrowser.open());
+			return publicBrowser;
+		}
+		await publicBrowser.close();
+		if (signal.aborted) return null;
+		this.sendSocketNotification("VOICE_COMMAND", {
+			action: "OPEN_YOUTUBE_PANEL",
+			value: { action: query ? "search" : "home", query }
+		});
+		return youtubePanel;
 	},
 
 	async ask (prompt, answer, signal, retry) {
@@ -326,8 +344,9 @@ module.exports = NodeHelper.create({
 	},
 
 	async speakHelp (more, signal) {
-		const screen = await publicBrowser.screen() ?? this.mirrorScreen ?? "home";
-		const visible = screen === "youtube-results" ? (await publicBrowser.results())?.count : 0;
+		const target = this.youtubeTarget();
+		const screen = await target.screen() ?? this.mirrorScreen ?? "home";
+		const visible = screen === "youtube-results" ? (await target.results())?.count : 0;
 		const actions = screenHelp[screen].filter((action) => {
 			if (["ADD_EVENT", "REMOVE_EVENT"].includes(action)) return calendarEditingConfigured();
 			if (action === "PLAY_YOUTUBE_RESULT") return visible > 0;
@@ -373,13 +392,14 @@ module.exports = NodeHelper.create({
 	},
 
 	async searchCurrent (query, signal) {
+		const target = this.youtubeTarget();
 		if (!query) {
-			const field = await publicBrowser.submitSearchField();
+			const field = await target.submitSearchField();
 			if (signal.aborted) return;
 			if (field) return field.google ? this.searchGoogle(field.query, signal) : this.searchYouTube(field.query, signal);
 			return this.ask("What should I search for?", (text, nextSignal) => this.searchCurrent(text, nextSignal), signal);
 		}
-		if (await publicBrowser.screen() === "google") return this.searchGoogle(query, signal);
+		if (await target.screen() === "google") return this.searchGoogle(query, signal);
 		return this.searchYouTube(query, signal);
 	},
 
@@ -393,19 +413,21 @@ module.exports = NodeHelper.create({
 
 	async searchYouTube (query, signal) {
 		if (signal.aborted) return;
-		this.closeYouTubePanel();
 		this.youtubeQuery = query;
-		await publicBrowser.open(query);
-		if (signal.aborted) return;
+		const target = await this.openYouTube(query, signal);
+		if (!target || signal.aborted) return;
 		this.showFeedback("query", query);
-		const results = await publicBrowser.waitForResults(query, signal);
-		if (!results?.count) return this.ask("No numbered videos are visible. Say another search.", (text, nextSignal) => this.searchYouTube(text, nextSignal), signal);
+		const results = await target.waitForResults(query, signal);
+		if (signal.aborted) return;
+		if (!results?.count) {
+			if (await target.screen() === "youtube-results") return this.listenForResult(signal, "No numbered videos are visible yet. Say scroll down or search for another title.");
+			return this.ask("I couldn’t open the results. Say another search.", (text, nextSignal) => this.searchYouTube(text, nextSignal), signal);
+		}
 		return this.listenForResult(signal, RESULT_HINT);
 	},
 
 	listenForResult (signal, prompt) {
-		return this.ask(prompt, (answer, nextSignal) => {
-			const command = matchCommand(answer);
+		return this.ask(prompt, (answer, nextSignal, command) => {
 			if (resultActions.includes(command?.action ?? command)) return this.runCommand(command, nextSignal);
 			return this.selectYouTube(command?.action === "PLAY_YOUTUBE_RESULT" || command?.action === "PLAY_YOUTUBE"
 				? command.value : choiceNumber(answer) ?? answer, nextSignal);
@@ -413,16 +435,19 @@ module.exports = NodeHelper.create({
 	},
 
 	async selectYouTube (choice, signal) {
-		const result = await publicBrowser.results("select", choice, signal);
+		const target = this.youtubeTarget();
+		const result = await target.results("select", choice, signal);
 		if (signal.aborted) return;
 		if (!result) return this.reply("Open YouTube search results first.", signal);
 		if (result.id) {
-			const playing = await publicBrowser.controlYouTube("play", result.id, signal);
+			const playing = await target.controlYouTube("play", result.id, signal);
 			return this.reply(playing ? "Playing." : "I couldn’t verify playback.", signal);
 		}
+		if (result.changed) return this.listenForResult(signal, "The results moved. Say a number you see now.");
 		if (result.matches.length) {
 			return this.listenForResult(signal, `Which one? Say number ${result.matches.map(({ number }) => number).join(" or ")}.`);
 		}
+		if (typeof choice === "number") return this.listenForResult(signal, `Number ${choice} isn’t visible. Say a number you see or scroll down.`);
 		return this.listenForResult(signal, "I couldn’t find that on screen. Say a number or scroll down.");
 	},
 

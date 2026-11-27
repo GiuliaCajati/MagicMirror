@@ -1,3 +1,5 @@
+const { setTimeout: delay } = require("node:timers/promises");
+
 // These functions run in the managed browser. Keep their origin checks inside the page.
 function controlVideo (action, expectedId) {
 	if (location.origin !== "https://www.youtube.com") return null;
@@ -38,48 +40,60 @@ function visibleResults (action, value) {
 		const bottom = Math.min(innerHeight, rect.bottom);
 		if (right - left < 24 || bottom - top < 18) return null;
 		// A sticky header, consent dialog, or other element can cover a result.
-		const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-		if (!element.contains(hit)) return null;
+		const center = (left + right) / 2;
+		const visibleY = [(top + bottom) / 2, top + 9, bottom - 9]
+			.find((y) => element.contains(document.elementFromPoint(center, y)));
+		if (visibleY === undefined) return null;
 		const corner = document.elementFromPoint(left + 12, top + 9);
-		return { left, top, badgeTop: element.contains(corner) ? top : (top + bottom) / 2 - 9 };
+		return { left, top, badgeTop: element.contains(corner) ? top : visibleY - 9 };
 	};
 
+	const cardSelector = "ytd-video-renderer, ytd-grid-video-renderer, ytd-rich-item-renderer, yt-lockup-view-model, ytd-reel-item-renderer, yt-shorts-lockup-view-model, yt-shorts-lockup-view-model-v2";
+	const titleSelector = 'a[id="video-title"][href], a[id="video-title-link"][href], yt-lockup-metadata-view-model h3 a[href], a[class*="MetadataViewModelTitle"][href], a[class*="metadata-view-model"][class*="__title"][href]';
+	const videoId = (link) => {
+		const url = link && URL.parse(link.href);
+		if (url?.origin !== location.origin) return null;
+		return url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
+	};
+	let overlay = document.getElementById("magicmirror-youtube-numbers");
 	const render = () => {
-		const overlay = document.getElementById("magicmirror-youtube-numbers");
 		if (location.pathname !== "/results") {
-			overlay?.replaceChildren();
+			overlay.replaceChildren();
+			overlay.mirrorResults = [];
 			return [];
 		}
 		const results = [];
 		const seen = new Set();
-		for (const card of document.querySelectorAll("ytd-video-renderer, ytd-grid-video-renderer, ytd-rich-item-renderer")) {
-			const link = card.querySelector('a[id="video-title"][href], a[id="video-title-link"][href]');
+		for (const card of document.querySelectorAll(cardSelector)) {
+			const links = [...card.querySelectorAll('a[href*="/watch"], a[href*="/shorts/"]')].filter(videoId);
+			const link = links.find((candidate) => candidate.matches(titleSelector))
+				?? links.find((candidate) => candidate.textContent.trim() || candidate.getAttribute("aria-label") || candidate.getAttribute("title"));
 			if (!link || seen.has(link)) continue;
 			seen.add(link);
-			const url = new URL(link.href);
-			const id = url.searchParams.get("v");
-			const title = (link.getAttribute("title") || link.textContent).trim();
-			if (url.origin !== location.origin || url.pathname !== "/watch" || !id || !title) continue;
-			const position = findVisible(card.querySelector('a[id="thumbnail"]')) ?? findVisible(link);
-			if (position) results.push({ ...position, title, id, link });
+			const id = videoId(link);
+			const title = (link.getAttribute("title") || link.textContent.trim() || link.getAttribute("aria-label") || "").trim();
+			const thumbnail = links.find((candidate) => candidate !== link && videoId(candidate) === id);
+			const position = findVisible(thumbnail) ?? findVisible(link);
+			if (title && position) results.push({ ...position, title, id, link, thumbnail });
 		}
 		results.sort((a, b) => a.top - b.top || a.left - b.left);
 		const badges = results.map(({ left, badgeTop }, index) => {
 			const badge = document.createElement("span");
 			badge.textContent = String(index + 1);
 			Object.assign(badge.style, {
-				position: "absolute", left: `${left + 4}px`, top: `${badgeTop + 3}px`,
+				position: "absolute", left: `${left + 4}px`, top: `${Math.min(badgeTop + 3, innerHeight - 34)}px`,
 				padding: "3px 8px", borderRadius: "5px", background: "#111", color: "#fff",
 				font: "bold 20px system-ui", border: "2px solid white"
 			});
 			return badge;
 		});
-		overlay?.replaceChildren(...badges);
+		overlay.replaceChildren(...badges);
+		overlay.mirrorResults = results;
 		return results;
 	};
 
-	if (!document.getElementById("magicmirror-youtube-numbers")) {
-		const overlay = document.createElement("div");
+	if (!overlay) {
+		overlay = document.createElement("div");
 		overlay.id = "magicmirror-youtube-numbers";
 		overlay.setAttribute("aria-hidden", "true");
 		Object.assign(overlay.style, { position: "fixed", inset: "0", zIndex: "2147483646", pointerEvents: "none" });
@@ -99,18 +113,74 @@ function visibleResults (action, value) {
 		}).observe(document.body, { childList: true, subtree: true });
 	}
 
-	if (action === "scroll") window.scrollBy({ top: value * Math.round(innerHeight * 0.6), behavior: "instant" });
-	const results = render();
-	const choices = results.map(({ title }, index) => ({ number: index + 1, title }));
+	if (action === "scroll") {
+		// Results can scroll inside an element when the browser is in the workout pane.
+		let ancestor = overlay.mirrorResults?.[0]?.link ?? document.querySelector(cardSelector) ?? document.querySelector("ytd-search");
+		while (ancestor && ancestor !== document.body) {
+			if (ancestor.scrollHeight > ancestor.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(ancestor).overflowY)) break;
+			ancestor = ancestor.parentElement;
+		}
+		const scroller = ancestor && ancestor !== document.body ? ancestor : window;
+		const height = scroller === window ? innerHeight : Math.min(scroller.clientHeight, innerHeight);
+		scroller.scrollBy({ top: value * Math.round(height * 0.6), behavior: "instant" });
+	}
+	// Use the assignments the user actually saw. The scroll observer refreshes them as the view moves.
+	const results = action === "select" && overlay.mirrorResults ? overlay.mirrorResults : render();
 	if (action !== "select") return { count: results.length, query: new URLSearchParams(location.search).get("search_query") };
 
 	const query = typeof value === "string" ? normalize(value) : "";
-	const matches = typeof value === "number" ? choices.filter(({ number }) => number === value)
-		: choices.filter(({ title }) => query && normalize(title).includes(query));
+	const matches = results.map(({ title }, index) => ({ number: index + 1, title }))
+		.filter(({ number, title }) => typeof value === "number" ? number === value : query && normalize(title).includes(query));
 	if (matches.length !== 1) return { matches };
 	const result = results[matches[0].number - 1];
+	if (!result.link.isConnected || (!findVisible(result.thumbnail) && !findVisible(result.link))) {
+		render();
+		return { changed: true };
+	}
 	result.link.click();
 	return { id: result.id };
 }
 
-module.exports = { controlVideo, visibleResults };
+function youtubeScreen (url) {
+	if (url?.origin === "https://consent.youtube.com" || (url?.origin === "https://consent.google.com"
+		&& URL.parse(url.searchParams.get("continue") ?? "")?.origin === "https://www.youtube.com")) return "youtube";
+	if (url?.origin !== "https://www.youtube.com") return null;
+	if (url.pathname === "/results") return "youtube-results";
+	if (url.pathname === "/watch" || url.pathname.startsWith("/shorts/")) return "youtube-video";
+	return "youtube";
+}
+
+function searchFieldValue (origin) {
+	if (location.origin !== origin) return "";
+	const selector = origin === "https://www.youtube.com" ? 'input[name="search_query"]' : 'textarea[name="q"], input[name="q"]';
+	return Array.from(document.querySelectorAll(selector)).find((input) => !input.disabled && input.getClientRects().length)?.value.trim() ?? "";
+}
+
+async function waitForYouTubeResults (read, query, signal) {
+	const until = Date.now() + 6500;
+	let results;
+	do {
+		if (signal?.aborted) return null;
+		results = await read().catch(() => null);
+		if (results && results.query === query && results.count > 0) return results;
+		await delay(200, undefined, { signal });
+	} while (Date.now() < until);
+	return results?.query === query ? results : null;
+}
+
+async function verifyYouTubePlayback (read, action, signal, stillOpen) {
+	const until = Date.now() + 10_000;
+	let previous;
+	do {
+		if (signal?.aborted || !stillOpen()) return false;
+		const state = await read().catch(() => null);
+		if (action !== "play") return Boolean(state);
+		// Confirm the requested video's clock advances outside an ad.
+		if (state?.playing && previous?.playing && state.id === previous.id && state.time > previous.time) return true;
+		previous = state;
+		await delay(350, undefined, { signal });
+	} while (Date.now() < until);
+	return false;
+}
+
+module.exports = { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen };

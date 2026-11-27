@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { runInNewContext } from "node:vm";
+import { JSDOM } from "jsdom";
 import { describe, expect, it, vi } from "vitest";
 import PanelModule from "../../../../modules/workout/youtube-panel";
 
@@ -103,6 +104,75 @@ describe("public YouTube workout panel", () => {
 		panel.open({ action: "search", query: "  Pilates & mobility #2 / https://example.test  " }, bounds);
 		const [view] = WebContentsView.mock.instances;
 		expect(view.webContents.loadURL).toHaveBeenCalledExactlyOnceWith("https://www.youtube.com/results?search_query=Pilates+%26+mobility+%232+%2F+https%3A%2F%2Fexample.test");
+	});
+
+	it("renumbers modern result cards after scrolling the embedded pane and verifies the new first video", async () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		panel.open({ action: "search", query: "cycling workout" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		const { window } = new JSDOM(`<main style="overflow-y: auto">${Array.from({ length: 4 }, (_, index) => `
+			<yt-lockup-view-model>
+				<a class="ytLockupViewModelContentImage" href="/watch?v=video${index}"></a>
+				<yt-lockup-metadata-view-model><h3>
+					<a class="ytLockupMetadataViewModelTitle" href="/watch?v=video${index}">Cycling workout ${index}</a>
+				</h3></yt-lockup-metadata-view-model>
+			</yt-lockup-view-model>`).join("")}</main>`, {
+			url: webContents.getURL(), runScripts: "outside-only", pretendToBeVisual: true
+		});
+		try {
+			const { document } = window;
+			const scroller = document.querySelector("main");
+			const thumbnails = [...document.querySelectorAll(".ytLockupViewModelContentImage")];
+			const titles = [...document.querySelectorAll(".ytLockupMetadataViewModelTitle")];
+			const picked = vi.fn();
+			let scroll = 0;
+			let time = 0;
+			Object.defineProperty(window, "innerHeight", { value: 300 });
+			Object.defineProperties(scroller, {
+				scrollHeight: { value: 600 },
+				clientHeight: { value: 200 }
+			});
+			scroller.scrollBy = vi.fn(({ top }) => { scroll += top; });
+			window.scrollBy = vi.fn();
+			document.elementFromPoint = (_x, y) => {
+				if (y >= 260) return null;
+				return thumbnails.find((link) => {
+					const { top, bottom } = link.getBoundingClientRect();
+					return top <= y && y < bottom;
+				});
+			};
+			for (const [index, thumbnail] of thumbnails.entries()) {
+				thumbnail.getBoundingClientRect = () => ({ left: 10, right: 240, top: index * 150 + 50 - scroll, bottom: index * 150 + 125 - scroll });
+				titles[index].addEventListener("click", (event) => {
+					event.preventDefault();
+					picked(index);
+					window.history.pushState({}, "", titles[index].href);
+					const video = document.createElement("video");
+					video.className = "html5-main-video";
+					Object.defineProperties(video, {
+						paused: { value: false },
+						readyState: { value: 4 },
+						currentTime: { get: () => ++time }
+					});
+					document.body.append(video);
+				});
+			}
+			webContents.getURL.mockImplementation(() => window.location.href);
+			webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(window.eval(script)));
+			expect(await panel.waitForResults("cycling workout")).toMatchObject({ count: 2 });
+			expect(await panel.results("scroll", 1)).toMatchObject({ count: 2 });
+			expect(scroller.scrollBy).toHaveBeenCalledOnce();
+			expect(window.scrollBy).not.toHaveBeenCalled();
+			expect([...document.querySelectorAll("#magicmirror-youtube-numbers span")].map((badge) => badge.textContent)).toEqual(["1", "2"]);
+			expect(await panel.results("select", 1)).toEqual({ id: "video1" });
+			expect(picked).toHaveBeenCalledExactlyOnceWith(1);
+			expect(await panel.controlYouTube("play", "video1")).toBe(true);
+			expect(WebContentsView).toHaveBeenCalledOnce();
+		} finally {
+			panel.close();
+			window.close();
+		}
 	});
 
 	it("inserts dictation in the open YouTube view after confirming an editable field", async () => {

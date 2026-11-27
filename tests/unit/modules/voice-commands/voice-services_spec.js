@@ -37,7 +37,15 @@ function setupHelper (runtime = process, dependencies = {}) {
 		typeText: vi.fn().mockResolvedValue(true),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
-	const youtubePanel = { available: false, opened: false, typeText: vi.fn().mockResolvedValue(true) };
+	const youtubePanel = {
+		available: false,
+		opened: false,
+		typeText: vi.fn().mockResolvedValue(true),
+		screen: vi.fn().mockResolvedValue("youtube-results"),
+		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
+		results: vi.fn().mockResolvedValue({ count: 3 }),
+		controlYouTube: vi.fn().mockResolvedValue(true)
+	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
 	const speakReply = vi.fn().mockResolvedValue(undefined);
 	const imports = {
@@ -158,32 +166,41 @@ describe("voice command services", () => {
 		expect(recognizer.stdin.write).not.toHaveBeenCalled();
 	});
 
-	it("opens Chromium on the desktop, scrolls, and verifies the newly numbered selection", async () => {
+	it("opens YouTube in the bottom panel, scrolls, and verifies play one on YouTube", async () => {
 		const helper = setupHelper();
 		const recognizer = attachRecognizer(helper);
 		helper.youtubePanel.available = true;
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
-		const say = (dictation, dialogueContinuation = false) => helper.handleRecognition({ dictation, dialogueContinuation });
+		const say = (dictation, dialogueContinuation = false, text) => helper.handleRecognition({ dictation, dialogueContinuation, text });
 
 		await say("open youtube");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", {
+			action: "OPEN_YOUTUBE_PANEL", value: { action: "home", query: undefined }
+		});
 		expect(helper.speakReply).toHaveBeenLastCalledWith("What should I search for?", expect.any(AbortSignal));
 		expect(recognizer.stdin.write.mock.calls).toEqual([["M"], ["F"]]);
 
+		helper.youtubePanel.opened = true;
 		await say("twenty minute cycling workout", true);
-		expect(helper.publicYouTube.open).toHaveBeenLastCalledWith("twenty minute cycling workout");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", {
+			action: "OPEN_YOUTUBE_PANEL", value: { action: "search", query: "twenty minute cycling workout" }
+		});
 		expect(helper.speakReply).toHaveBeenLastCalledWith("Say a number, part of a title, or scroll down.", expect.any(AbortSignal));
-		await say("scroll a little", true);
-		helper.publicYouTube.results.mockResolvedValueOnce({ id: "second-visible-video" });
+		await say("school down", true, "scroll down");
+		await say("scroll up a bit on youtube", true);
+		helper.youtubePanel.results.mockResolvedValueOnce({ id: "first-visible-video" });
 		let playback;
-		helper.publicYouTube.controlYouTube.mockReturnValueOnce(new Promise((resolve) => { playback = resolve; }));
-		const selecting = say("play the second one", true);
-		await vi.waitFor(() => expect(helper.publicYouTube.controlYouTube).toHaveBeenCalledWith("play", "second-visible-video", expect.any(AbortSignal)));
+		helper.youtubePanel.controlYouTube.mockReturnValueOnce(new Promise((resolve) => { playback = resolve; }));
+		const selecting = say("play 1 on youtube", true);
+		await vi.waitFor(() => expect(helper.youtubePanel.controlYouTube).toHaveBeenCalledWith("play", "first-visible-video", expect.any(AbortSignal)));
 		expect(helper.speakReply).not.toHaveBeenCalledWith("Playing.", expect.any(AbortSignal));
 		playback(true);
 		await selecting;
 		expect(helper.speakReply).toHaveBeenLastCalledWith("Playing.", expect.any(AbortSignal));
-		expect(helper.publicYouTube.results.mock.calls.map((args) => args.slice(0, 2))).toEqual([["scroll", 1], ["select", 2]]);
+		expect(helper.youtubePanel.results.mock.calls.map((args) => args.slice(0, 2))).toEqual([["scroll", 1], ["scroll", -1], ["select", 1]]);
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.results).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

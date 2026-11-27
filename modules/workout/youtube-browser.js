@@ -5,7 +5,7 @@ const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { focusDictationFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
-const { controlVideo, visibleResults } = require("./youtube-controls.js");
+const { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const GOOGLE_ORIGINS = new Set(["https://www.google.com", "https://google.com", "https://consent.google.com"]);
@@ -36,12 +36,6 @@ function submitYouTubeForm (query) {
 	field.dispatchEvent(new Event("input", { bubbles: true }));
 	form.requestSubmit();
 	return true;
-}
-
-function searchFieldValue (origin) {
-	if (location.origin !== origin) return "";
-	const selector = origin === "https://www.youtube.com" ? 'input[name="search_query"]' : 'textarea[name="q"], input[name="q"]';
-	return Array.from(document.querySelectorAll(selector)).find((input) => !input.disabled && input.getClientRects().length)?.value.trim() ?? "";
 }
 
 function showBrowserVoiceStatus (state, origin, text) {
@@ -457,14 +451,11 @@ class YouTubeBrowser {
 
 	async screen () {
 		const url = await this.withCurrent((session) => session.pageUrl()).catch(() => null);
-		if (url?.origin === "https://consent.youtube.com"
-			|| (url?.origin === "https://consent.google.com" && URL.parse(url.searchParams.get("continue") ?? "")?.origin === YOUTUBE_ORIGIN)) return "youtube";
+		const youtube = youtubeScreen(url);
+		if (youtube) return youtube;
 		if (GOOGLE_ORIGINS.has(url?.origin)) return "google";
 		if (url?.origin === CHATGPT_ORIGIN) return "chatgpt";
-		if (url?.origin !== YOUTUBE_ORIGIN) return null;
-		if (url.pathname === "/results") return "youtube-results";
-		if (url.pathname === "/watch" || url.pathname.startsWith("/shorts/")) return "youtube-video";
-		return "youtube";
+		return null;
 	}
 
 	async submitSearchField () {
@@ -483,32 +474,15 @@ class YouTubeBrowser {
 		});
 	}
 
-	async waitForResults (query, signal) {
-		const until = Date.now() + 5500;
-		let results;
-		do {
-			results = await this.results("label", null, signal).catch(() => null);
-			if (results?.query === query && results.count > 0) return results;
-			await delay(250, undefined, { signal });
-		} while (this.current && Date.now() < until);
-		return results?.query === query ? results : null;
+	waitForResults (query, signal) {
+		return waitForYouTubeResults(() => this.results("label", null, signal), query, signal);
 	}
 
-	async controlYouTube (action, expectedId, signal) {
-		return this.withCurrent(async (session) => {
-			const until = Date.now() + 10_000;
-			let previous;
-			do {
-				if (signal?.aborted || session.closed) return false;
-				const state = await session.evaluate(session.targetId, controlVideo, [action, expectedId ?? null], action === "play").catch(() => null);
-				if (action !== "play") return Boolean(state);
-				// Confirm the requested video's clock advances outside an ad.
-				if (state?.playing && previous?.playing && state.id === previous.id && state.time > previous.time) return true;
-				previous = state;
-				await delay(350, undefined, { signal });
-			} while (Date.now() < until);
-			return false;
-		});
+	controlYouTube (action, expectedId, signal) {
+		return this.withCurrent((session) => verifyYouTubePlayback(
+			() => session.evaluate(session.targetId, controlVideo, [action, expectedId ?? null], action === "play"),
+			action, signal, () => !session.closed
+		));
 	}
 
 	play () {

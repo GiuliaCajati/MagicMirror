@@ -50,8 +50,8 @@ const localPhrases = new Map([
 	["REPEAT", ["repeat that", "say that again"]],
 	["TRY_AGAIN", ["try again", "start over"]],
 	["CANCEL", ["cancel", "never mind", "nevermind"]],
-	["SCROLL_DOWN", ["scroll down", "go down", "scroll a little", "scroll down a little"]],
-	["SCROLL_UP", ["scroll up", "go up", "scroll up a little"]],
+	["SCROLL_DOWN", ["scroll down", "go down", "scroll", "page down", "scroll a little", "scroll down a little", "scroll down a bit", "scroll down a little bit"]],
+	["SCROLL_UP", ["scroll up", "go up", "page up", "scroll up a little", "scroll up a bit", "scroll up a little bit"]],
 	["BACK_TO_RESULTS", ["back to results", "go back to results", "show the results"]],
 	["CALENDAR_NEXT", ["what s next", "what is next", "next event", "what s next on the calendar"]],
 	["CALENDAR_TOMORROW", ["what s on tomorrow", "what is on tomorrow", "what s on the calendar tomorrow"]],
@@ -77,6 +77,7 @@ const localOnlyPhrases = new Map([
 const numbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const tens = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
 const ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth".split(" ");
+const choiceHomophones = new Map([["won", 1], ["to", 2], ["too", 2], ["for", 4]]);
 const dictationCommands = [
 	{
 		action: "SEARCH_YOUTUBE",
@@ -129,6 +130,11 @@ const dictationCommands = [
 ];
 const negation = /^(?:(?:can|could|would) you\s+)?(?:don['’]?t|do\s+not|not|never|no)\b/i;
 const standaloneHelp = localPhrases.get("HELP")[1];
+const scrollActions = ["SCROLL_DOWN", "SCROLL_UP"];
+const choicePhrases = [
+	...ordinals.map((word) => `play the ${word} one`),
+	...numbers.slice(1).flatMap((word) => [`play ${word}`, `play number ${word}`, `play ${word} on you tube`])
+];
 const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
 const legacyHelp = new Map();
 for (const [target, targetActions] of Object.entries(actions)) {
@@ -147,13 +153,14 @@ const spokenCommands = [
 	...Array.from(fixedPhrases.values()).flat(),
 	...localOnlyPhrases.keys(),
 	...Array.from(localPhrases.values()).flat().map((phrase) => phrase.replace(/what s /, "what's ").replace(/how s /, "how's ")),
-	...ordinals.map((word) => `play the ${word} one`),
-	...numbers.slice(1).map((word) => `play number ${word}`),
+	...choicePhrases,
 	...dictationCommands.flatMap(({ prefixes, grammar = (prefix) => `${prefix} [unk]` }) => prefixes.flatMap((prefix) => [prefix, grammar(prefix)]))
 ].filter((phrase) => !/\d|\b(?:chatgpt|gpt)\b/.test(phrase));
 for (const wake of wakePhrases) {
 	commandGrammar.push(wake, `${wake} [unk]`, ...spokenCommands.map((phrase) => `${wake} ${phrase}`));
 }
+// These also participate in the constrained decode of a results follow-up.
+commandGrammar.push(...choicePhrases, ...scrollActions.flatMap((action) => localPhrases.get(action)));
 
 function isWithinOneEdit (word, target) {
 	if (word === target) return true;
@@ -189,11 +196,16 @@ function spokenNumber (text) {
 }
 
 function choiceNumber (text) {
-	const phrase = normalizeSpeech(commandRequest(text)).replace(/ please$/, "");
-	const choice = phrase.replace(/^(?:play |choose |select )?(?:the |(?:result )?number |result )?/, "").replace(/ one$/, "");
-	if (ordinals.includes(choice)) return ordinals.indexOf(choice) + 1;
+	const phrase = withoutYouTubeSuffix(normalizeSpeech(commandRequest(text)).replace(/ please$/, ""));
+	const choice = phrase.replace(/^(?:(?:play|watch|choose|select) )?(?:the )?(?:(?:video|result)(?: number)? |number )?/, "");
+	const ordinalWord = ordinals.indexOf(choice.replace(/ one$/, ""));
+	if (ordinalWord >= 0) return ordinalWord + 1;
 	const ordinal = choice.match(/^(\d+)(?:st|nd|rd|th)$/);
-	return ordinal ? Number(ordinal[1]) : spokenNumber(choice);
+	return ordinal ? Number(ordinal[1]) : choiceHomophones.get(choice) ?? spokenNumber(choice);
+}
+
+function withoutYouTubeSuffix (phrase) {
+	return phrase.replace(/ (?:on|in) (?:the )?you ?tube$/, "");
 }
 
 function commandRequest (transcript) {
@@ -222,9 +234,9 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
-		if (phrases.includes(phrase)) return action;
+		if (phrases.includes(phrase) || (scrollActions.includes(action) && phrases.includes(withoutYouTubeSuffix(phrase)))) return action;
 	}
-	const number = phrase.startsWith("play ") && choiceNumber(phrase);
+	const number = /^(?:play|watch|choose|select) /.test(phrase) && choiceNumber(phrase);
 	if (number > 0) return { action: "PLAY_YOUTUBE_RESULT", value: number };
 
 	const match = phrase.match(/^([a-z]+) (?:me )?(?:(?:my|the) )?([a-z]+)$/);

@@ -45,7 +45,7 @@ Say **Hey Magic** or **Hey Mirror**, then speak a command. **Help** or **What ca
 
 Say **Open Google**, then **Type YouTube** and **Search**. The search field shows the dictated text. Say **Type** with a corrected query to replace it. **Google [topic]** searches directly. **Open ChatGPT** continues to use the dedicated public browser, and **Type [words]** enters text in its focused field without submitting.
 
-Say **Open YouTube** and answer **What should I search for?** with a title or topic. The dedicated Chromium window numbers the videos visible in YouTube’s results. Say **Scroll a little**, **Scroll up**, **Play number two**, or a distinctive part of a visible title. After scrolling, use the numbers now on screen. In playback, say **Pause**, **Resume**, **Volume up**, **Volume down**, **Back to results**, or **Close YouTube**. **Back to mirror** closes the managed browser and mirror panels. This flow uses the existing incognito Chromium session at `~/.config/magicmirror-public-youtube`.
+Say **Open YouTube** and answer **What should I search for?** with a title or topic. The desktop app opens YouTube in the bottom workout panel and numbers the videos you can see. Say **Scroll down**, **Scroll up**, **Play one on YouTube**, **Play number two**, or a distinctive part of a visible title. After scrolling, use the numbers now on screen. If the listening prompt has cleared, start with **Hey Magic** again. In playback, say **Pause**, **Resume**, **Volume up**, **Volume down**, **Back to results**, or **Close YouTube**. **Back to mirror** closes the managed browser and mirror panels. A server-only installation uses the dedicated Chromium window.
 
 The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.
 
@@ -94,7 +94,7 @@ Turn the provider off at any time with `node --run assistant:setup -- --disable`
 
 ### Optional numbered YouTube results
 
-The Chromium YouTube flow uses YouTube’s public page. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens YouTube’s visible Chromium results.
+The regular YouTube voice flow uses YouTube’s public page. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens YouTube’s public search results.
 
 Keep optional settings outside the checkout. Create a private environment file as the mirror user.
 
