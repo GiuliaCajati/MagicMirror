@@ -1,4 +1,5 @@
 const MIN_ACTION_CONFIDENCE = 0.8;
+const wakePhrases = ["hey magic", "hey mirror"];
 
 const actions = {
 	calendar: {
@@ -16,7 +17,22 @@ const spokenTargets = {
 	workout: ["workout", "work out", "workouts"]
 };
 
-const commandGrammar = ["[unk]", "hey mirror", "please", "show me", "start me"];
+const fixedPhrases = new Map([
+	["PAUSE_WORKOUT", ["pause", "pause workout", "pause my workout", "pause the workout"]],
+	["RESUME_WORKOUT", ["resume", "resume workout", "resume my workout", "resume the workout", "keep playing"]],
+	["REWIND_WORKOUT", ["go back thirty seconds", "go back 30 seconds"]],
+	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds"]],
+	["OPEN_YOUTUBE", ["open youtube", "open you tube"]]
+]);
+const resultPhrases = [
+	["play the first one", "play number one", "play number 1"],
+	["play the second one", "play number two", "play number 2"],
+	["play the third one", "play number three", "play number 3"]
+];
+const openEndedPrefixes = ["search youtube for", "search you tube for", "play my"];
+const searchPrefix = /^search\s+you\s*tube\s+for(?=\s|$)/i;
+const savedPrefix = /^play\s+my(?=\s|$)/i;
+const commandGrammar = ["[unk]", "please", "show me", "start me"];
 for (const [target, targetActions] of Object.entries(actions)) {
 	const verbs = Object.values(targetActions).flat();
 	for (const verb of verbs) {
@@ -24,6 +40,15 @@ for (const [target, targetActions] of Object.entries(actions)) {
 			commandGrammar.push(`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`);
 		}
 	}
+}
+const spokenCommands = [
+	...commandGrammar.slice(1),
+	...Array.from(fixedPhrases.values()).flat(),
+	...resultPhrases.flat(),
+	...openEndedPrefixes.map((prefix) => `${prefix} [unk]`)
+].filter((phrase) => !/\d/.test(phrase));
+for (const wake of wakePhrases) {
+	commandGrammar.push(wake, `${wake} [unk]`, ...spokenCommands.map((phrase) => `${wake} ${phrase}`));
 }
 
 function isWithinOneEdit (word, target) {
@@ -38,24 +63,80 @@ function isWithinOneEdit (word, target) {
 		|| (word[index] === target[index + 1] && word[index + 1] === target[index] && word.slice(index + 2) === target.slice(index + 2));
 }
 
-function matchCommand (transcript, words = []) {
-	const phrase = transcript.toLowerCase()
-		.replace(/[^a-z]+/g, " ")
-		.trim()
-		.replace(/^hey mirror /, "")
-		.replace(/^please | please$/g, "")
-		.replace(/\bwork out\b/g, "workout");
-	const match = phrase.match(/^([a-z]+) (?:me )?(?:(?:my|the) )?([a-z]+)$/);
-	if (!match) return null;
-
-	const [, verb, word] = match;
-	const spokenVerb = words.find((entry) => entry.word === verb);
-	if (spokenVerb && spokenVerb.conf < MIN_ACTION_CONFIDENCE) return null;
-
-	const correctedWord = word === "colander" ? "calendar" : word;
-	const target = Object.keys(actions).find((name) => isWithinOneEdit(correctedWord, name));
-	if (!target) return null;
-	return Object.entries(actions[target]).find(([, verbs]) => verbs.includes(verb))?.[0] ?? null;
+function spokenRequest (transcript) {
+	return transcript.trim()
+		.replace(/^hey (?:magic|mirror)(?:[\s,.!?]+|$)/i, "")
+		.replace(/^please[\s,]+/i, "")
+		.trim();
 }
 
-module.exports = { commandGrammar, matchCommand };
+function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CONFIDENCE) {
+	if (transcript.includes("[unk]")) return null;
+	const request = spokenRequest(transcript);
+	const phrase = request.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim()
+		.replace(/ please$/, "")
+		.replace(/\bwork out\b/g, "workout");
+	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
+	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
+	for (const [action, phrases] of fixedPhrases) {
+		if (phrases.includes(phrase)) return action;
+	}
+	const index = resultPhrases.findIndex((phrases) => phrases.includes(phrase));
+	if (index !== -1) return { action: "PLAY_YOUTUBE_RESULT", value: index + 1 };
+
+	const search = request.match(searchPrefix);
+	const query = search && request.slice(search[0].length).trim();
+	if (query) return { action: "SEARCH_YOUTUBE", value: query };
+
+	const match = phrase.match(/^([a-z]+) (?:me )?(?:(?:my|the) )?([a-z]+)$/);
+	if (match) {
+		const [, verb, word] = match;
+		const correctedWord = word === "colander" ? "calendar" : word;
+		const target = Object.keys(actions).find((name) => isWithinOneEdit(correctedWord, name));
+		const action = Object.entries(actions[target] ?? {}).find(([, verbs]) => verbs.includes(verb))?.[0];
+		if (action) return action;
+	}
+
+	const saved = request.match(savedPrefix);
+	const name = saved && request.slice(saved[0].length).trim();
+	return name ? { action: "PLAY_SAVED_WORKOUT", value: name } : null;
+}
+
+const legacyActions = Object.values(actions).flatMap((target) => Object.keys(target));
+const fixedActions = [...legacyActions, ...fixedPhrases.keys()];
+
+function recoverDictatedArgument (text, words = [], dictationWords = []) {
+	if (!text || !dictationWords.length) return null;
+	const request = spokenRequest(text);
+	const search = request.match(searchPrefix);
+	const prefix = search ?? request.match(savedPrefix);
+	if (!prefix) return null;
+
+	// The small grammar can identify the command even if free dictation mishears it.
+	const start = text.split(" ").length - request.split(" ").length;
+	const end = words[start + prefix[0].split(" ").length - 1]?.end;
+	if (!Number.isFinite(end) || words[start]?.conf < MIN_ACTION_CONFIDENCE) return null;
+	const value = dictationWords
+		.filter((word) => (word.start + word.end) / 2 >= end)
+		.map((word) => word.word)
+		.join(" ");
+	if (!value || value.includes("[unk]")) return null;
+	return { action: search ? "SEARCH_YOUTUBE" : "PLAY_SAVED_WORKOUT", value };
+}
+
+function interpretUtterance ({ text, result, dictation, dictationWords }) {
+	if (dictation === undefined) {
+		const constrained = text ? matchCommand(text, result) : null;
+		return { command: legacyActions.includes(constrained) ? constrained : null };
+	}
+	// An explicit wake lets the constrained decoder accept a less certain command.
+	const constrained = text ? matchCommand(text, result, 0.65) : null;
+	const request = spokenRequest(dictation);
+	const fixed = fixedActions.includes(constrained) || constrained?.action === "PLAY_YOUTUBE_RESULT";
+	const command = matchCommand(request) ?? (fixed ? constrained : recoverDictatedArgument(text, result, dictationWords));
+	return { command, request };
+}
+
+module.exports = { commandGrammar, fixedActions, interpretUtterance, matchCommand, wakePhrases };

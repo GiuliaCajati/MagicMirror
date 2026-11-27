@@ -169,4 +169,72 @@ describe("calendar panel interactions", () => {
 		voice.socketNotificationReceived("VOICE_COMMAND", "STOP_WORKOUT");
 		expect(document.querySelector(".workout-overlay")).toBeNull();
 	});
+
+	it("targets the current YouTube iframe with explicit transport and bounded seek commands", async () => {
+		const { workout, window, document } = setupModules();
+		const player = {
+			pauseVideo: vi.fn(),
+			playVideo: vi.fn(),
+			seekTo: vi.fn(),
+			getCurrentTime: vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(55).mockReturnValue(115),
+			getDuration: vi.fn().mockReturnValue(120),
+			destroy: vi.fn()
+		};
+		const Player = vi.fn(function () { return player; });
+		window.YT = { Player };
+		workout.notificationReceived("START_WORKOUT");
+		const iframe = workout.overlay.querySelector("iframe");
+		const embed = new URL(iframe.src);
+		expect(embed.searchParams.get("enablejsapi")).toBe("1");
+		expect(embed.searchParams.get("origin")).toBe(window.location.origin);
+		expect(document.activeElement.textContent).toBe("Close");
+
+		workout.notificationReceived("PAUSE_WORKOUT");
+		await Promise.resolve();
+		expect(Player).toHaveBeenCalledWith(iframe, expect.any(Object));
+		expect(player.pauseVideo).not.toHaveBeenCalled();
+		Player.mock.calls[0][1].events.onReady({ target: player });
+		workout.notificationReceived("PAUSE_WORKOUT");
+		expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+		expect(player.playVideo).not.toHaveBeenCalled();
+		workout.notificationReceived("RESUME_WORKOUT");
+		expect(player.playVideo).toHaveBeenCalledTimes(1);
+		workout.notificationReceived("REWIND_WORKOUT");
+		workout.notificationReceived("ADVANCE_WORKOUT");
+		workout.notificationReceived("ADVANCE_WORKOUT");
+		expect(player.seekTo.mock.calls).toEqual([[0, true], [85, true], [120, true]]);
+		workout.notificationReceived("STOP_WORKOUT");
+		workout.notificationReceived("PAUSE_WORKOUT");
+		expect(player.destroy).toHaveBeenCalledTimes(1);
+		expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+	});
+
+	it("plays a saved video or playlist and only selects a result from the visible list", () => {
+		const { workout, document, window } = setupModules();
+		const voice = registerModule(voiceSource, { document, window });
+		voice.sendNotification = (notification, payload) => workout.notificationReceived(notification, payload);
+		workout.config.smileUrl = "https://youtu.be/CJn5G_pxESg";
+		workout.config.savedWorkouts = { "Morning Pilates": "https://www.youtube.com/playlist?list=PLtest" };
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "PLAY_SAVED_WORKOUT", value: "smile" });
+		expect(workout.overlay.querySelector("iframe").src).toContain("/embed/CJn5G_pxESg");
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "PLAY_SAVED_WORKOUT", value: "morning pilates" });
+		const playlist = new URL(workout.overlay.querySelector("iframe").src);
+		expect(playlist.pathname).toBe("/embed/videoseries");
+		expect(playlist.searchParams.get("list")).toBe("PLtest");
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "YOUTUBE_RESULTS",
+			value: [
+				{ id: "pNqrkGnkUWc", title: "First title" },
+				{ id: "CJn5G_pxESg", title: "<b>Second title</b>" }
+			] });
+		expect([...document.querySelectorAll(".workout-search-results button")].map((button) => button.textContent))
+			.toEqual(["First title", "<b>Second title</b>"]);
+		expect(workout.overlay.querySelector("b")).toBeNull();
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "PLAY_YOUTUBE_RESULT", value: 3 });
+		expect(workout.overlay.querySelector("ol")).not.toBeNull();
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "PLAY_YOUTUBE_RESULT", value: 2 });
+		const iframe = workout.overlay.querySelector("iframe");
+		expect(iframe.src).toContain("/embed/CJn5G_pxESg");
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "PLAY_YOUTUBE_RESULT", value: 1 });
+		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
+	});
 });

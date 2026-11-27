@@ -7,7 +7,8 @@ Module.register("voice-commands", {
 
 	socketNotificationReceived (notification, payload) {
 		if (notification === "VOICE_COMMAND") {
-			this.sendNotification(payload);
+			if (typeof payload === "string") this.sendNotification(payload);
+			else if (payload?.action) this.sendNotification(payload.action, payload.value);
 		} else if (notification === "VOICE_LISTENING") {
 			this.sendNotification(notification, payload);
 		}

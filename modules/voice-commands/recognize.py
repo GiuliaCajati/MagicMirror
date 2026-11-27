@@ -9,7 +9,9 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 
 
 SAMPLE_RATE = 16000
+BYTES_PER_SECOND = SAMPLE_RATE * 2
 CHUNK_BYTES = 3200  # 100 ms of 16-bit mono audio.
+FOLLOWUP_SECONDS = 7
 
 
 def stop_recording(_signal, _frame):
@@ -29,10 +31,71 @@ def recorder_command():
     ]
 
 
-def main(model_path, grammar):
+class CommandRecognizer:
+    def __init__(self, model, dictation_model, grammar, wake_phrases):
+        self.wake_phrases = set(wake_phrases)
+        self.commands = KaldiRecognizer(model, SAMPLE_RATE, grammar)
+        self.commands.SetWords(True)
+        self.dictation = KaldiRecognizer(dictation_model, SAMPLE_RATE)
+        self.dictation.SetWords(True)
+        self.total_bytes = 0
+        self.followup_until = 0
+
+    def accept(self, chunk):
+        self.total_bytes += len(chunk)
+        self.commands.AcceptWaveform(chunk)
+        # Use the open decoder's endpoint for both results. The command grammar
+        # can otherwise see a pause in the middle of words outside its vocabulary.
+        if not self.dictation.AcceptWaveform(chunk):
+            return None
+
+        result = json.loads(self.commands.Result())
+        free = json.loads(self.dictation.Result())
+        free_words = free.get("result", [])
+        command_words = result.get("result", [])
+        # The grammar can report a short onset noise before the wake phrase.
+        if command_words and command_words[0]["word"] == "[unk]":
+            first = command_words[0]
+            if first["end"] - first["start"] <= 0.3:
+                command_words = command_words[1:]
+
+        free_wake = self.has_wake(free_words)
+        command_wake = self.has_wake(command_words)
+        if free_wake:
+            request_words = free_words[2:]
+        elif command_wake:
+            wake_end = command_words[1]["end"]
+            request_words = [
+                word for word in free_words if (word["start"] + word["end"]) / 2 >= wake_end
+            ]
+        elif self.total_bytes <= self.followup_until:
+            request_words = free_words
+        else:
+            return result
+
+        if command_wake:
+            result["text"] = " ".join(word["word"] for word in command_words)
+            result["result"] = command_words
+        result["dictation"] = " ".join(word["word"] for word in request_words)
+        result["dictationWords"] = request_words
+        if (free_wake or command_wake) and not request_words:
+            self.followup_until = self.total_bytes + FOLLOWUP_SECONDS * BYTES_PER_SECOND
+        elif request_words or result["text"]:
+            self.followup_until = 0
+        return result
+
+    def has_wake(self, words):
+        return (
+            " ".join(word["word"] for word in words[:2]) in self.wake_phrases
+            and all(word["conf"] >= 0.7 for word in words[:2])
+        )
+
+
+def main(model_path, dictation_path, grammar, wake_phrases):
     SetLogLevel(-1)
-    recognizer = KaldiRecognizer(Model(model_path), SAMPLE_RATE, grammar)
-    recognizer.SetWords(True)
+    model = Model(model_path)
+    dictation_model = Model(dictation_path) if dictation_path != model_path else model
+    recognizer = CommandRecognizer(model, dictation_model, grammar, wake_phrases)
     audio_env = os.environ.copy()
     runtime_dir = f"/run/user/{os.getuid()}"
     if os.path.isdir(runtime_dir):
@@ -48,10 +111,9 @@ def main(model_path, grammar):
         if audio:
             print(json.dumps({"listening": True}), flush=True)
         while audio:
-            if recognizer.AcceptWaveform(audio):
-                result = json.loads(recognizer.Result())
-                if result.get("text"):
-                    print(json.dumps(result), flush=True)
+            result = recognizer.accept(audio)
+            if result and (result.get("text") or result.get("dictation")):
+                print(json.dumps(result), flush=True)
             audio = recorder.stdout.read(CHUNK_BYTES)
     finally:
         recorder.stdout.close()
@@ -68,4 +130,4 @@ def main(model_path, grammar):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop_recording)
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4])))

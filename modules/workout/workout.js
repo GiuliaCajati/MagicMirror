@@ -2,6 +2,9 @@ Module.register("workout", {
 	overlay: null,
 	escapeHandler: null,
 	voiceListening: false,
+	playback: null,
+	youtubeAPI: null,
+	searchResults: null,
 
 	getDom () {
 		const wrapper = document.createElement("div");
@@ -23,7 +26,7 @@ Module.register("workout", {
 		if (this.voiceListening) {
 			const hint = document.createElement("div");
 			hint.className = "workout-hint dimmed";
-			hint.textContent = "Say \"Start my workout\"";
+			hint.textContent = "Say “Hey Magic, start my workout”";
 			wrapper.appendChild(hint);
 		}
 
@@ -34,26 +37,43 @@ Module.register("workout", {
 		return ["workout.css"];
 	},
 
-	openOverlay (url = this.config.url) {
-		if (this.overlay?.isConnected) return;
+	openOverlay (url = this.config.url, replace = false) {
+		if (this.overlay?.isConnected && !replace && !this.searchResults) return;
 		if (!url) {
 			Log.error("Workout URL is missing from the workout module configuration");
 			return;
 		}
+		const embedUrl = this.getEmbedUrl(url);
+		const content = this.createOverlay("Workout");
+		const iframe = document.createElement("iframe");
+		iframe.src = embedUrl;
+		iframe.title = "Workout video";
+		iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+		iframe.allowFullscreen = true;
+		iframe.referrerPolicy = "strict-origin-when-cross-origin";
+		content.appendChild(iframe);
+		if (embedUrl.searchParams.get("enablejsapi") === "1" && embedUrl.pathname.startsWith("/embed/")
+			&& ["www.youtube.com", "www.youtube-nocookie.com"].includes(embedUrl.hostname)) {
+			this.connectPlayer(iframe);
+		}
+	},
+
+	createOverlay (label) {
+		this.closeOverlay();
 		this.sendNotification("WORKOUT_PANEL_OPEN");
 
 		const overlay = document.createElement("div");
 		overlay.className = "workout-overlay";
 		overlay.setAttribute("role", "dialog");
 		overlay.setAttribute("aria-modal", "false");
-		overlay.setAttribute("aria-label", "Workout");
+		overlay.setAttribute("aria-label", label);
 
 		const toolbar = document.createElement("div");
 		toolbar.className = "workout-overlay-toolbar";
 
 		const title = document.createElement("div");
 		title.className = "workout-overlay-title";
-		title.textContent = "Workout";
+		title.textContent = label;
 
 		const closeButton = document.createElement("button");
 		closeButton.className = "workout-overlay-button";
@@ -65,14 +85,6 @@ Module.register("workout", {
 		const player = document.createElement("div");
 		player.className = "workout-overlay-player";
 
-		const iframe = document.createElement("iframe");
-		iframe.src = this.getEmbedUrl(url);
-		iframe.title = "Workout video";
-		iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
-		iframe.allowFullscreen = true;
-		iframe.referrerPolicy = "strict-origin-when-cross-origin";
-		player.appendChild(iframe);
-
 		overlay.append(toolbar, player);
 		document.body.appendChild(overlay);
 		this.overlay = overlay;
@@ -82,23 +94,139 @@ Module.register("workout", {
 		};
 		window.addEventListener("keydown", this.escapeHandler);
 		closeButton.focus();
+		return player;
 	},
 
 	getEmbedUrl (url) {
 		const destination = new URL(url);
-		const isYoutubeHost = destination.hostname === "youtube.com" || destination.hostname.endsWith(".youtube.com");
-		const videoId = destination.hostname === "youtu.be"
-			? destination.pathname.slice(1)
-			: isYoutubeHost && destination.pathname === "/watch"
-				? destination.searchParams.get("v")
-				: null;
+		const host = destination.hostname;
+		const shortUrl = host === "youtu.be";
+		const privacyHost = host === "www.youtube-nocookie.com";
+		if (!shortUrl && !privacyHost && host !== "youtube.com" && !host.endsWith(".youtube.com")) return destination;
+		const embedded = destination.pathname.startsWith("/embed/");
+		const list = destination.searchParams.get("list");
+		let videoId;
+		if (shortUrl) videoId = destination.pathname.split("/")[1];
+		else if (destination.pathname === "/watch") videoId = destination.searchParams.get("v");
+		else if (destination.pathname === "/playlist" && list) videoId = "videoseries";
+		else if (embedded) videoId = destination.pathname.split("/")[2];
+		if (!videoId) return destination;
 
-		if (!videoId) return url;
-
-		const embedUrl = new URL(`https://www.youtube.com/embed/${encodeURIComponent(videoId)}`);
+		const embedUrl = new URL(`https://${privacyHost ? host : "www.youtube.com"}/embed/${encodeURIComponent(videoId)}`);
+		if (embedded) embedUrl.search = destination.search;
 		embedUrl.searchParams.set("autoplay", "1");
 		embedUrl.searchParams.set("controls", "1");
-		return embedUrl.toString();
+		embedUrl.searchParams.set("enablejsapi", "1");
+		embedUrl.searchParams.set("origin", window.location.origin);
+		if (list) {
+			embedUrl.searchParams.set("listType", "playlist");
+			embedUrl.searchParams.set("list", list);
+		}
+		return embedUrl;
+	},
+
+	loadYouTubeAPI () {
+		if (window.YT?.Player) return Promise.resolve(window.YT);
+		this.youtubeAPI ??= new Promise((resolve, reject) => {
+			const previousCallback = window.onYouTubeIframeAPIReady;
+			const script = document.createElement("script");
+			script.src = "https://www.youtube.com/iframe_api";
+			script.async = true;
+			const release = () => {
+				window.clearTimeout(timeout);
+				window.onYouTubeIframeAPIReady = previousCallback;
+			};
+			const fail = () => {
+				release();
+				script.remove();
+				reject(new Error("YouTube player API could not load"));
+			};
+			const timeout = window.setTimeout(fail, 10_000);
+			window.onYouTubeIframeAPIReady = () => {
+				release();
+				resolve(window.YT);
+				previousCallback?.();
+			};
+			script.addEventListener("error", fail, { once: true });
+			document.head.appendChild(script);
+		}).catch((error) => {
+			this.youtubeAPI = null;
+			throw error;
+		});
+		return this.youtubeAPI;
+	},
+
+	connectPlayer (iframe) {
+		const playback = { player: null, ready: false, pending: [] };
+		this.playback = playback;
+		this.loadYouTubeAPI().then((api) => {
+			if (this.playback !== playback) return;
+			playback.player = new api.Player(iframe, {
+				events: {
+					onReady: ({ target }) => {
+						if (this.playback !== playback) return;
+						playback.ready = true;
+						for (const control of playback.pending) control(target);
+						playback.pending.length = 0;
+					}
+				}
+			});
+		}).catch((error) => {
+			if (this.playback !== playback) return;
+			this.playback = null;
+			Log.error(error.message);
+		});
+	},
+
+	controlPlayback (control) {
+		if (!this.playback) return;
+		if (this.playback.ready) control(this.playback.player);
+		else this.playback.pending.push(control);
+	},
+
+	seekBy (seconds) {
+		this.controlPlayback((player) => {
+			const current = player.getCurrentTime();
+			const duration = player.getDuration();
+			if (!Number.isFinite(current)) return;
+			const position = Math.max(0, current + seconds);
+			player.seekTo(duration > 0 ? Math.min(duration, position) : position, true);
+		});
+	},
+
+	playSavedWorkout (name) {
+		const normalize = (value) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+		const saved = {
+			"default workout": this.config.url,
+			smile: this.config.smileUrl,
+			...this.config.savedWorkouts
+		};
+		const spokenName = normalize(name);
+		const match = Object.entries(saved).find(([label]) => normalize(label) === spokenName);
+		if (match?.[1]) this.openOverlay(match[1], true);
+	},
+
+	showSearchResults (results) {
+		const content = this.createOverlay("YouTube results");
+		this.searchResults = results;
+		const list = document.createElement("ol");
+		list.className = "workout-search-results";
+		for (const [index, result] of results.entries()) {
+			const item = document.createElement("li");
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "workout-overlay-button";
+			button.textContent = result.title;
+			button.addEventListener("click", () => this.playSearchResult(index + 1));
+			item.appendChild(button);
+			list.appendChild(item);
+		}
+		content.appendChild(list);
+	},
+
+	playSearchResult (number) {
+		const result = this.searchResults?.[number - 1];
+		if (result) this.openOverlay(`https://www.youtube.com/watch?v=${encodeURIComponent(result.id)}`, true);
 	},
 
 	closeOverlay () {
@@ -109,21 +237,38 @@ Module.register("workout", {
 		}
 
 		const iframe = this.overlay.querySelector("iframe");
+		const playback = this.playback;
+		this.playback = null;
+		playback?.player?.destroy();
 		if (iframe) iframe.src = "about:blank";
 		this.overlay.remove();
 		this.overlay = null;
+		this.searchResults = null;
 		window.removeEventListener("keydown", this.escapeHandler);
 		this.escapeHandler = null;
 	},
 
 	notificationReceived (notification, payload) {
-		if (notification === "START_WORKOUT") {
-			this.openOverlay();
-		} else if (notification === "STOP_WORKOUT" || notification === "CALENDAR_PANEL_OPEN") {
-			this.closeOverlay();
-		} else if (notification === "VOICE_LISTENING" && this.voiceListening !== payload) {
-			this.voiceListening = payload;
-			this.updateDom();
+		switch (notification) {
+			case "START_WORKOUT": this.openOverlay(); break;
+			case "STOP_WORKOUT":
+			case "CALENDAR_PANEL_OPEN": this.closeOverlay(); break;
+			case "PAUSE_WORKOUT": this.controlPlayback((player) => player.pauseVideo()); break;
+			case "RESUME_WORKOUT": this.controlPlayback((player) => player.playVideo()); break;
+			case "REWIND_WORKOUT": this.seekBy(-30); break;
+			case "ADVANCE_WORKOUT": this.seekBy(30); break;
+			case "PLAY_SAVED_WORKOUT": this.playSavedWorkout(payload); break;
+			case "YOUTUBE_RESULTS": this.showSearchResults(payload); break;
+			case "PLAY_YOUTUBE_RESULT": this.playSearchResult(payload); break;
+			case "CLOSE_YOUTUBE_RESULTS":
+				if (this.searchResults) this.closeOverlay();
+				break;
+			case "VOICE_LISTENING":
+				if (this.voiceListening !== payload) {
+					this.voiceListening = payload;
+					this.updateDom();
+				}
+				break;
 		}
 	}
 });

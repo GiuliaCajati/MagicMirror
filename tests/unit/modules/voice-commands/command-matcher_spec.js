@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import VoiceCommands from "../../../../modules/voice-commands/command-matcher";
 
-const { commandGrammar, matchCommand } = VoiceCommands;
+const { commandGrammar, interpretUtterance, matchCommand } = VoiceCommands;
 
 describe("mirror voice commands", () => {
 	it.each([
 		["Open calendar", "OPEN_CALENDAR"],
 		["Hey mirror, please show me my calendar!", "OPEN_CALENDAR"],
+		["Hey Magic, close my calendar", "CLOSE_CALENDAR"],
 		["hide the calendar please", "CLOSE_CALENDAR"],
 		["Start my workout", "START_WORKOUT"],
 		["play the work out", "START_WORKOUT"],
@@ -15,7 +16,14 @@ describe("mirror voice commands", () => {
 		["close colander", "CLOSE_CALENDAR"],
 		["start me workot", "START_WORKOUT"],
 		["start my workouts", "START_WORKOUT"],
-		["close wokrout", "STOP_WORKOUT"]
+		["close wokrout", "STOP_WORKOUT"],
+		["Hey Magic, pause my workout", "PAUSE_WORKOUT"],
+		["Hey Magic, pause", "PAUSE_WORKOUT"],
+		["Hey Magic, resume my workout", "RESUME_WORKOUT"],
+		["Hey Mirror, keep playing", "RESUME_WORKOUT"],
+		["Hey Magic, go back 30 seconds", "REWIND_WORKOUT"],
+		["Hey Magic, skip ahead thirty seconds", "ADVANCE_WORKOUT"],
+		["Hey Magic, open you tube", "OPEN_YOUTUBE"]
 	])("maps %j to %s", (phrase, command) => {
 		expect(matchCommand(phrase)).toBe(command);
 	});
@@ -43,7 +51,49 @@ describe("mirror voice commands", () => {
 	});
 
 	it("includes every action and lets the recognizer report unrelated speech", () => {
-		const phrases = ["open calendar", "close calendar", "start my workout", "close the workout", "[unk]"];
+		const phrases = [
+			"open calendar",
+			"close calendar",
+			"start my workout",
+			"close the workout",
+			"[unk]",
+			"hey magic search you tube for [unk]",
+			"hey magic pause my workout",
+			"hey mirror keep playing"
+		];
 		expect(commandGrammar).toEqual(expect.arrayContaining(phrases));
+	});
+
+	it.each([
+		["Hey Magic, search YouTube for 20-minute beginner Pilates", "SEARCH_YOUTUBE", "20-minute beginner Pilates"],
+		["search you tube for twenty minute beginner pilates with no equipment", "SEARCH_YOUTUBE", "twenty minute beginner pilates with no equipment"],
+		["play my morning Pilates", "PLAY_SAVED_WORKOUT", "morning Pilates"],
+		["play the first one", "PLAY_YOUTUBE_RESULT", 1],
+		["play number two", "PLAY_YOUTUBE_RESULT", 2]
+	])("preserves the argument in %j", (phrase, action, value) => {
+		expect(matchCommand(phrase)).toEqual({ action, value });
+	});
+
+	it("uses free dictation after wake and retains the constrained path for bare legacy commands", () => {
+		const dictation = "search you tube for twenty minute beginner pilates with no equipment";
+		expect(interpretUtterance({ text: "hey magic search you tube for [unk]", dictation })).toEqual({
+			command: { action: "SEARCH_YOUTUBE", value: "twenty minute beginner pilates with no equipment" },
+			request: dictation
+		});
+		expect(interpretUtterance({ text: "[unk]", dictation: "play my morning pilates" }).command)
+			.toEqual({ action: "PLAY_SAVED_WORKOUT", value: "morning pilates" });
+		expect(interpretUtterance({ text: "hey magic pause my workout", dictation: "pause my work out" }).command).toBe("PAUSE_WORKOUT");
+		expect(interpretUtterance({ text: "open calendar" }).command).toBe("OPEN_CALENDAR");
+		expect(interpretUtterance({ text: "pause my workout" }).command).toBeNull();
+		expect(interpretUtterance({ text: "hey magic", dictation: "" }).command).toBeNull();
+	});
+
+	it("recovers the full title when dictation mishears the search prefix", () => {
+		const text = "hey magic search you tube for [unk]";
+		const result = text.split(" ").map((word, index) => ({ word, end: index + 1, conf: 1 }));
+		const dictation = "search you to for twenty minute beginner pilates";
+		const dictationWords = dictation.split(" ").map((word, index) => ({ word, start: index + 2, end: index + 3 }));
+		expect(interpretUtterance({ text, result, dictation, dictationWords }).command)
+			.toEqual({ action: "SEARCH_YOUTUBE", value: "twenty minute beginner pilates" });
 	});
 });

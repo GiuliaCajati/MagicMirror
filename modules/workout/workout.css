@@ -100,3 +100,8 @@
   min-height: 200px;
   border: 0;
 }
+
+.workout-search-results .workout-overlay-button {
+  margin-bottom: 8px;
+  text-align: left;
+}

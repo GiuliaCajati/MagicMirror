@@ -1,22 +1,75 @@
 # Voice commands
 
-On the Raspberry Pi, run these from the MagicMirror checkout as the user who runs the mirror.
+## Raspberry Pi setup
+
+Run these commands from the MagicMirror checkout as the desktop user who runs the mirror.
 
 ```sh
+git pull --ff-only origin main
+sudo apt update
+sudo apt install python3-venv curl unzip pipewire-bin xdg-utils
+wpctl status
 bash modules/voice-commands/setup.sh
 ```
 
-If dependencies are missing, install `python3-venv`, `curl`, and `unzip`. The Pi can capture audio with `pw-record` from `pipewire-bin` or `parec` from `pulseaudio-utils`.
+Under **Sources** in `wpctl status`, look for the reSpeaker and the asterisk that marks the default input. To select the reSpeaker, run `wpctl set-default SOURCE_ID` with its numeric ID. The listener uses the desktop user's default input. If `parec` is installed, the listener connects through the PulseAudio interface provided by PipeWire. Otherwise it uses `pw-record`. Restart MagicMirror after changing the input.
 
-Restart MagicMirror. This checkout enables `voice-commands` in `config/config.js`. If your Pi uses a separate configuration, add `{ module: "voice-commands" }` to its `modules` array.
+If you switch back to an EMEET M0 Plus over Bluetooth, select its Hands-Free or Headset profile if the microphone is missing from the input list.
 
-| Say                                   | Action                    |
-| ------------------------------------- | ------------------------- |
-| Open calendar, or show my calendar    | Opens the calendar        |
-| Close calendar, or hide the calendar  | Returns from the calendar |
-| Start my workout, or play the workout | Opens the workout video   |
-| Close the workout, or stop workout    | Returns from the workout  |
+This checkout already enables `voice-commands`, `workout`, and `calendar-panel` in `config/config.js`. If you use a separate config, include `{ module: "voice-commands" }` once and keep your existing workout and calendar modules. After setup, restart MagicMirror using your usual launcher. To start it from the Pi's desktop terminal, run `npm start`. The workout button shows the wake phrase once the listener receives microphone audio.
 
-You can start with “Hey mirror” or say the command on its own. The matcher accepts small changes to “calendar” and “workout,” such as “calender,” “colander,” or “work out.” Pause briefly after a command so the recognizer can detect the end of the phrase. Audio is processed locally.
+Run the setup script again if you already had voice commands installed. It reuses the small command model and downloads the 128 MB English dictation model used for titles and flexible phrasing.
 
-When you swap microphones, select the new default input in the Pi's sound settings if needed and restart the mirror if the old input is still in use. For an EMEET M0 Plus connected over Bluetooth, select its Hands-Free or Headset profile if the microphone is missing from the input list. `wpctl status` or `pactl get-default-source` shows the selected input. The mirror uses the desktop user's audio session.
+## What to say
+
+Say **Hey Magic** followed by the command in the same breath. You can also say **Hey Magic**, pause briefly, then finish the command within seven seconds. Pause at the end so the recognizer can detect the end of the utterance. **Hey Mirror** still works. The existing open and close commands for the calendar and workout also work on their own.
+
+| Say after “Hey Magic”                         | What happens                                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Open calendar / close calendar                | Opens or closes the calendar panel                                                         |
+| Start my workout / stop workout               | Opens or closes the default workout                                                        |
+| Pause my workout / pause                      | Pauses the workout player, including on a repeated pause                                   |
+| Resume my workout / keep playing              | Resumes the workout player                                                                 |
+| Go back 30 seconds / skip ahead 30 seconds    | Seeks in the current workout video                                                         |
+| Play my smile                                 | Opens the existing `:)` workout                                                            |
+| Open YouTube                                  | Opens YouTube in the Pi's default browser                                                  |
+| Search YouTube for 20-minute beginner Pilates | Searches YouTube for the full dictated request                                             |
+| Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
+
+Voice playback controls apply to the mirror's embedded YouTube workout player. Videos you open from the YouTube website in the desktop browser use that browser's controls.
+
+The existing `url` and `smileUrl` settings supply the default and smile workouts. To add spoken names, add a `savedWorkouts` object to the workout module's config. Set each property to an existing YouTube video or playlist URL. For example, setting a property named `morning Pilates` makes it available with “Hey Magic, play my morning Pilates.”
+
+## Optional YouTube and Ollama settings
+
+For basic commands and browser search, no credentials are needed. With no API key, YouTube opens its results page in the Pi's default browser. If you enable the YouTube Data API v3 in a Google Cloud project and create an API key, the mirror shows up to three embeddable video titles and accepts numbered selections. It opens the results page if the API call fails or returns no playable results.
+
+Keep optional settings outside the checkout. Create a private environment file as the mirror user.
+
+```sh
+mkdir -p "$HOME/.config/magicmirror"
+touch "$HOME/.config/magicmirror/voice.env"
+chmod 600 "$HOME/.config/magicmirror/voice.env"
+nano "$HOME/.config/magicmirror/voice.env"
+```
+
+Add only the settings you use. Replace the example host, model, and key with your own values.
+
+```sh
+export MM_OLLAMA_URL='http://dylan-pc.local:11434'
+export MM_OLLAMA_MODEL='your-installed-model'
+export MM_YOUTUBE_API_KEY='your-youtube-data-api-key'
+```
+
+Start MagicMirror with the environment loaded.
+
+```sh
+. "$HOME/.config/magicmirror/voice.env"
+npm start
+```
+
+If MagicMirror starts automatically, source the file in its existing launch script before it starts MagicMirror. Restart through that launcher after changing the file.
+
+For Ollama, use Dylan's reachable LAN address and the name shown by `ollama list` on his PC. Try “Hey Magic, put my exercise video on hold” while a workout plays. Only wake-addressed requests that the local matcher cannot handle go to Ollama. The Pi sends the transcript and a list of supported intents, with no audio, calendar data, or request history. Common commands keep working when the PC is asleep.
+
+After setup, try pausing twice, resuming, and seeking in both directions with the mirror focused. Then try the sample YouTube search and test the local playback commands with Dylan's PC asleep.
