@@ -35,6 +35,7 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Go back 30 seconds / skip ahead 30 seconds    | Seeks in the current workout video                                                         |
 | Play my smile                                 | Opens the existing `:)` workout                                                            |
 | Open YouTube / close YouTube                  | Opens or closes the mirror's public YouTube window in Chromium                             |
+| Search for beginner Pilates                   | Searches in the mirror's open YouTube tab                                                  |
 | Search YouTube for 20-minute beginner Pilates | Searches YouTube for the full dictated request                                             |
 | Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
 | Restart / restart the mirror                  | Restarts MagicMirror when launched through Electron or PM2                                 |

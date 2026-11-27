@@ -75,6 +75,10 @@ module.exports = NodeHelper.create({
 			await publicYouTube.close();
 			return;
 		}
+		if (command.action === "SEARCH_OPEN_YOUTUBE") {
+			await publicYouTube.search(command.value);
+			return;
+		}
 		if (command === "OPEN_YOUTUBE" || command.action === "SEARCH_YOUTUBE") {
 			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
 			const query = command.value;

@@ -65,6 +65,7 @@ describe("mirror voice commands", () => {
 			"close the workout",
 			"[unk]",
 			"hey magic search you tube for [unk]",
+			"hey magic search for [unk]",
 			"hey magic pause my workout",
 			"hey magic start video",
 			"hey magic volume down",
@@ -76,6 +77,7 @@ describe("mirror voice commands", () => {
 	it.each([
 		["Hey Magic, search YouTube for 20-minute beginner Pilates", "SEARCH_YOUTUBE", "20-minute beginner Pilates"],
 		["search you tube for twenty minute beginner pilates with no equipment", "SEARCH_YOUTUBE", "twenty minute beginner pilates with no equipment"],
+		["Hey Magic, search for Pilates & mobility #2", "SEARCH_OPEN_YOUTUBE", "Pilates & mobility #2"],
 		["play my morning Pilates", "PLAY_SAVED_WORKOUT", "morning Pilates"],
 		["play the first one", "PLAY_YOUTUBE_RESULT", 1],
 		["play number two", "PLAY_YOUTUBE_RESULT", 2]
@@ -97,13 +99,14 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text: "hey magic", dictation: "" }).command).toBeNull();
 	});
 
-	it("recovers the full title when dictation mishears the search prefix", () => {
-		const text = "hey magic search you tube for [unk]";
+	it.each([
+		["hey magic search you tube for [unk]", "search you to for twenty minute beginner pilates", "SEARCH_YOUTUBE"],
+		["hey magic search for [unk]", "search four twenty minute beginner pilates", "SEARCH_OPEN_YOUTUBE"]
+	])("recovers the full title when dictation mishears %j", (text, dictation, action) => {
 		const result = text.split(" ").map((word, index) => ({ word, end: index + 1, conf: 1 }));
-		const dictation = "search you to for twenty minute beginner pilates";
 		const dictationWords = dictation.split(" ").map((word, index) => ({ word, start: index + 2, end: index + 3 }));
 		expect(interpretUtterance({ text, result, dictation, dictationWords }).command)
-			.toEqual({ action: "SEARCH_YOUTUBE", value: "twenty minute beginner pilates" });
+			.toEqual({ action, value: "twenty minute beginner pilates" });
 	});
 
 	it.each([

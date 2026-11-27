@@ -19,7 +19,11 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const realRequire = createRequire(helperPath);
 	const module = {};
 	const load = new Function("require", "module", "__dirname", "process", readFileSync(helperPath, "utf8"));
-	const publicYouTube = { open: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+	const publicYouTube = {
+		open: vi.fn().mockResolvedValue(undefined),
+		close: vi.fn().mockResolvedValue(undefined),
+		search: vi.fn().mockResolvedValue(undefined)
+	};
 	const imports = {
 		node_helper: { create: (definition) => definition },
 		"../workout/youtube-browser.js": { publicYouTube },
@@ -137,6 +141,20 @@ describe("voice command services", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(helper.publicYouTube.open.mock.calls).toEqual([[undefined], [query]]);
 		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("routes a wake-addressed short search straight to the open tab even with an API key", async () => {
+		const helper = setupHelper();
+		vi.stubEnv("MM_YOUTUBE_API_KEY", "test-key");
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const query = "20-minute beginner Pilates & stretching";
+		await helper.handleUtterance({ text: `search for ${query}` });
+		expect(helper.publicYouTube.search).not.toHaveBeenCalled();
+		await helper.handleUtterance({ dictation: `search for ${query}` });
+		expect(helper.publicYouTube.search).toHaveBeenCalledExactlyOnceWith(query);
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("returns up to three real video IDs with titles and opens the browser if search fails", async () => {

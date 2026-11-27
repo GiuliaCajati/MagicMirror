@@ -43,8 +43,8 @@ const resultPhrases = [
 	["play the second one", "play number two", "play number 2"],
 	["play the third one", "play number three", "play number 3"]
 ];
-const openEndedPrefixes = ["search youtube for", "search you tube for", "play my"];
-const searchPrefix = /^search\s+you\s*tube\s+for(?=\s|$)/i;
+const openEndedPrefixes = ["search youtube for", "search you tube for", "search for", "play my"];
+const searchPrefix = /^search(?:\s+(you\s*tube))?\s+for(?=\s|$)/i;
 const savedPrefix = /^play\s+my(?=\s|$)/i;
 const commandGrammar = ["[unk]", "please", "show me", "start me"];
 for (const [target, targetActions] of Object.entries(actions)) {
@@ -85,6 +85,13 @@ function spokenRequest (transcript) {
 		.trim();
 }
 
+function matchOpenEndedPrefix (request) {
+	const search = request.match(searchPrefix);
+	if (search) return { prefix: search[0], action: search[1] ? "SEARCH_YOUTUBE" : "SEARCH_OPEN_YOUTUBE" };
+	const saved = request.match(savedPrefix);
+	return saved ? { prefix: saved[0], action: "PLAY_SAVED_WORKOUT" } : null;
+}
+
 function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CONFIDENCE) {
 	if (transcript.includes("[unk]")) return null;
 	const request = spokenRequest(transcript);
@@ -101,10 +108,6 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	const index = resultPhrases.findIndex((phrases) => phrases.includes(phrase));
 	if (index !== -1) return { action: "PLAY_YOUTUBE_RESULT", value: index + 1 };
 
-	const search = request.match(searchPrefix);
-	const query = search && request.slice(search[0].length).trim();
-	if (query) return { action: "SEARCH_YOUTUBE", value: query };
-
 	const match = phrase.match(/^([a-z]+) (?:me )?(?:(?:my|the) )?([a-z]+)$/);
 	if (match) {
 		const [, verb, word] = match;
@@ -114,9 +117,9 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 		if (action) return action;
 	}
 
-	const saved = request.match(savedPrefix);
-	const name = saved && request.slice(saved[0].length).trim();
-	return name ? { action: "PLAY_SAVED_WORKOUT", value: name } : null;
+	const openEnded = matchOpenEndedPrefix(request);
+	const value = openEnded && request.slice(openEnded.prefix.length).trim();
+	return value ? { action: openEnded.action, value } : null;
 }
 
 const legacyActions = Object.values(actions).flatMap((target) => Object.keys(target));
@@ -125,20 +128,19 @@ const fixedActions = [...legacyActions, ...fixedPhrases.keys()];
 function recoverDictatedArgument (text, words = [], dictationWords = []) {
 	if (!text || !dictationWords.length) return null;
 	const request = spokenRequest(text);
-	const search = request.match(searchPrefix);
-	const prefix = search ?? request.match(savedPrefix);
-	if (!prefix) return null;
+	const openEnded = matchOpenEndedPrefix(request);
+	if (!openEnded) return null;
 
 	// The small grammar can identify the command even if free dictation mishears it.
 	const start = text.split(" ").length - request.split(" ").length;
-	const end = words[start + prefix[0].split(" ").length - 1]?.end;
+	const end = words[start + openEnded.prefix.split(" ").length - 1]?.end;
 	if (!Number.isFinite(end) || words[start]?.conf < MIN_ACTION_CONFIDENCE) return null;
 	const value = dictationWords
 		.filter((word) => (word.start + word.end) / 2 >= end)
 		.map((word) => word.word)
 		.join(" ");
 	if (!value || value.includes("[unk]")) return null;
-	return { action: search ? "SEARCH_YOUTUBE" : "PLAY_SAVED_WORKOUT", value };
+	return { action: openEnded.action, value };
 }
 
 function interpretUtterance ({ text, result, dictation, dictationWords }) {

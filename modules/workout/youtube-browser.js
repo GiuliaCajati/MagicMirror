@@ -197,8 +197,19 @@ class YouTubeBrowser {
 			await this.close();
 			return this.open(query);
 		}
+		return this.navigate(launching, session, url);
+	}
+
+	async search (query) {
+		const launching = this.current;
+		if (!launching) return;
+		const session = await launching;
+		return this.navigate(launching, session, youtubePage(query).href);
+	}
+
+	navigate (launching, session, url) {
 		const navigation = this.navigation.then(() => {
-			if (launching === this.current) return session.show(url);
+			if (launching === this.current && !session.closed) return session.show(url);
 		});
 		this.navigation = navigation.catch(() => {});
 		return navigation;

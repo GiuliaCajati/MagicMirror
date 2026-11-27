@@ -87,6 +87,24 @@ describe("public YouTube Chromium launcher", () => {
 		expect(child.kill).not.toHaveBeenCalled();
 	});
 
+	it("searches in the existing tab and skips searches while the window is closed", async () => {
+		const requests = [];
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.search(query);
+		expect(launch).not.toHaveBeenCalled();
+		await Promise.all([browser.open(), browser.search(query)]);
+		expect(launch).toHaveBeenCalledTimes(1);
+		expect(requests).toContainEqual(expect.objectContaining({
+			method: "Page.navigate",
+			params: { url: resultsPage },
+			sessionId: "youtube-session"
+		}));
+		await browser.close();
+		await browser.search(query);
+		expect(launch).toHaveBeenCalledTimes(1);
+	});
+
 	it("falls back to chromium-browser if the chromium executable is absent", async () => {
 		const missing = new EventEmitter();
 		missing.stdio = [null, null, null, new PassThrough(), new PassThrough()];
