@@ -39,6 +39,19 @@ From where you normally stand, say **Hey Magic** by itself and look for **Say a 
 
 If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
+### Trace a missed or slow command
+
+Stop the existing MagicMirror instance. On the Pi desktop, start one mirror instance with live voice timings.
+
+```sh
+cd ~/MagicMirror && bash -c '
+  if [ -r "$HOME/.config/magicmirror/voice.env" ]; then . "$HOME/.config/magicmirror/voice.env"; fi
+  MM_VOICE_TIMING=1 npm start
+' 2>&1 | grep --line-buffered 'Voice timing'
+```
+
+Alternate **Hey Magic, open calendar** and **Hey Magic, close calendar**. Recognition lines show whether the wake or follow-up was accepted and which decoder handled it. The match and calendar lines show local routing, the Chromium close wait, and the panel notification. Reply lines separate silent synthesis from playback and microphone resume. The five-second capture report compares `decode_ms` with unmuted `audio_ms`. `late_chunks` counts decode work above the frame budget, and `pipe_ms_at_least` measures queued audio visible in the recorder pipe. Timing output excludes speech text and audio. Press **Ctrl+C** and start your usual launcher when you finish the test.
+
 ### HDMI standby and wake
 
 MagicMirror puts the HDMI display into Wayland standby after five minutes of inactivity. **Hey Magic** wakes it, and a command in the same sentence still runs. The idle timer waits while a workout, video, or browser call is active. Dot call detection uses the state of local Chromium microphone or camera streams reported by PipeWire. The monitor reads stream metadata. [Wayland output power](https://manpages.debian.org/trixie/wlopm/wlopm.1.en.html) · [PipeWire state](https://docs.pipewire.org/page_man_pw-dump_1.html)

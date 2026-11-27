@@ -194,13 +194,16 @@ const followupPhrases = [
 	"type", "search", "search for", "yes", "no"
 ];
 const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
+const fastCalendarCommands = [];
 const legacyHelp = new Map();
 for (const [target, targetActions] of Object.entries(actions)) {
 	for (const [action, verbs] of Object.entries(targetActions)) {
 		legacyHelp.set(action, `${verbs[0]} ${target}`);
 		for (const verb of verbs) {
 			for (const name of spokenTargets[target]) {
-				commandGrammar.push(`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`);
+				const phrases = [`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`];
+				commandGrammar.push(...phrases);
+				if (target === "calendar") fastCalendarCommands.push(...phrases);
 			}
 		}
 	}
@@ -398,4 +401,4 @@ function interpretUtterance ({ text, result, dictation, dictationWords }) {
 	return { command, request };
 }
 
-module.exports = { choiceNumber, commandGrammar, fixedActions, helpExample, interpretUtterance, matchCommand, normalizeSpeech, spokenNumber, volumeActions, wakePhrases };
+module.exports = { choiceNumber, commandGrammar, fastCalendarCommands, fixedActions, helpExample, interpretUtterance, matchCommand, normalizeSpeech, spokenNumber, volumeActions, wakePhrases };

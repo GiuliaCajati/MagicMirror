@@ -55,27 +55,39 @@ function playAudio (executable, args, input, signal) {
 	});
 }
 
-async function speakReply (text, signal) {
+async function speakReply (text, signal, playAudibly = (play) => play()) {
 	signal.throwIfAborted();
-	if (existsSync(piperPython) && existsSync(piperModel) && existsSync(`${piperModel}.json`)) {
-		try {
-			const directory = await mkdtemp(join(tmpdir(), "magicmirror-speech-"));
+	let directory;
+	let wav;
+	try {
+		if (existsSync(piperPython) && existsSync(piperModel) && existsSync(`${piperModel}.json`)) {
 			try {
-				const wav = join(directory, "reply.wav");
+				directory = await mkdtemp(join(tmpdir(), "magicmirror-speech-"));
+				const file = join(directory, "reply.wav");
 				const synthesisSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-				await playAudio(piperPython, ["-m", "piper", "-m", piperModel, "-f", wav], text, synthesisSignal);
+				await playAudio(piperPython, ["-m", "piper", "-m", piperModel, "-f", file], text, synthesisSignal);
+				wav = file;
+			} catch {
 				signal.throwIfAborted();
-				await playAudio("pw-play", [wav], "", signal);
-			} finally {
-				await rm(directory, { recursive: true, force: true }).catch(() => {});
 			}
-			return;
-		} catch {
-			// Keep spoken feedback available if the optional voice fails.
-			signal.throwIfAborted();
 		}
+		signal.throwIfAborted();
+		// Preparing a WAV is silent. Suspend recognition only when sound may play.
+		await playAudibly(async () => {
+			signal.throwIfAborted();
+			if (wav) {
+				try {
+					await playAudio("pw-play", [wav], "", signal);
+					return;
+				} catch {
+					signal.throwIfAborted();
+				}
+			}
+			await playAudio("espeak-ng", ["--stdin", "-v", "en-us", "-s", "165"], text, signal);
+		});
+	} finally {
+		if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
 	}
-	return playAudio("espeak-ng", ["--stdin", "-v", "en-us", "-s", "165"], text, signal);
 }
 
 function playChime (signal) {

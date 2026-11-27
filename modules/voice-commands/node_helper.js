@@ -7,7 +7,7 @@ const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const Log = require("logger");
 const NodeHelper = require("node_helper");
-const { choiceNumber, commandGrammar, helpExample, interpretUtterance, matchCommand, normalizeSpeech, volumeActions, wakePhrases } = require("./command-matcher.js");
+const { choiceNumber, commandGrammar, fastCalendarCommands, helpExample, interpretUtterance, matchCommand, normalizeSpeech, volumeActions, wakePhrases } = require("./command-matcher.js");
 const { askOllama, searchYouTube } = require("./voice-services.js");
 const { readAssistantSettings } = require("./assistant-settings.js");
 const { askAssistant, playChime, speakReply } = require("./assistant-service.js");
@@ -48,6 +48,7 @@ const screenHelp = {
 	"youtube-results": ["PLAY_YOUTUBE_RESULT", "SCROLL_DOWN", "SCROLL_UP", "SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
 	"youtube-video": ["YOUTUBE_FULLSCREEN", "YOUTUBE_SIDEBAR_DOWN", "SKIP_YOUTUBE_AD", "YOUTUBE_EXIT_FULLSCREEN", "YOUTUBE_SIDEBAR_UP", "BACK_TO_RESULTS", "WORKOUT_VOLUME_UP", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "PAUSE_WORKOUT", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
 };
+const elapsedMs = (started) => Math.round(performance.now() - started);
 
 function correctedText (text) {
 	return text.replace(/^(?:no[ ,]+)?(?:actually|i meant|make that)(?:[ ,]+|$)/i, "").trim();
@@ -78,7 +79,7 @@ module.exports = NodeHelper.create({
 	startRecognizer () {
 		const dictationPath = existsSync(join(dictation, "am", "final.mdl")) ? dictation : model;
 		if (dictationPath === model) Log.info("Run voice-commands/setup.sh to install the larger dictation model for event titles and searches.");
-		const recognizerArgs = [join(__dirname, "recognize.py"), model, dictationPath, JSON.stringify(commandGrammar), JSON.stringify(wakePhrases)];
+		const recognizerArgs = [join(__dirname, "recognize.py"), model, dictationPath, JSON.stringify(commandGrammar), JSON.stringify(wakePhrases), JSON.stringify(fastCalendarCommands)];
 		const recognizer = spawn(python, recognizerArgs, {
 			stdio: ["pipe", "pipe", "pipe"]
 		});
@@ -110,9 +111,13 @@ module.exports = NodeHelper.create({
 			this.recognizer?.emit(`voice-mode:${utterance.mode}`);
 			return;
 		}
-		if (this.playingAudio) return;
+		if (this.playingAudio) {
+			if (utterance.dictation || utterance.text) this.traceVoice("rejected", { reason: "speaker-active" });
+			return;
+		}
 		if (utterance.wake === true) this.noteDisplayActivity();
 		if (utterance.followupTimedOut) {
+			if (this.dialogue?.ready === false) return;
 			if (utterance.dialogue) this.dialogue = null;
 			this.showFeedback("clear");
 			return;
@@ -133,15 +138,25 @@ module.exports = NodeHelper.create({
 			return;
 		}
 		if (typeof utterance.preview === "string") {
+			if (!utterance.wake && this.dialogue?.ready === false) return;
 			const state = this.assistantTurn?.phase === "listening" ? "assistant-listening" : "listening";
 			this.showFeedback(state, utterance.preview);
 			return;
 		}
+		if (utterance.awaiting === "command" && utterance.wake && this.dialogue?.ready === false) {
+			this.pendingCommand?.abort();
+			this.dialogue = null;
+		}
+		if (this.dialogue?.ready === false) return this.handleUtterance(utterance);
 		if (utterance.dialogueContinuation && (!this.dialogue || isCommandTurn(this.dialogue))) return this.handleUtterance(utterance);
 		if (utterance.awaiting === "command") this.showFeedback(utterance.awaiting);
 		else if (utterance.dictation) this.showFeedback("heard", utterance.dictation);
 		else if (this.feedbackState === "listening") this.showFeedback("clear");
 		await this.handleUtterance(utterance);
+	},
+
+	traceVoice (event, details) {
+		if (process.env.MM_VOICE_TIMING === "1") Log.info(`Voice timing ${JSON.stringify({ event, ...details })}`);
 	},
 
 	showFeedback (state, text = "") {
@@ -155,20 +170,30 @@ module.exports = NodeHelper.create({
 
 	async handleUtterance (utterance) {
 		const turn = this.dialogue;
-		if (utterance.dialogueContinuation && !turn) return;
+		if (utterance.dialogueContinuation && !turn) return this.traceVoice("rejected", { reason: "no-active-follow-up" });
+		const started = performance.now();
 		const { command: decoded, request } = interpretUtterance(utterance);
 		const day = !decoded && request && calendarDayRequest(request);
 		const command = decoded ?? (day && !resolveCalendarDay(request) ? { action: "CALENDAR_DAY", value: day } : null);
 		const action = command?.action ?? command;
+		if (turn?.ready === false && (!utterance.wake || !command)) {
+			return this.traceVoice("rejected", { reason: "prompt-pending" });
+		}
 		const commandTurn = utterance.dialogueContinuation && isCommandTurn(turn);
-		if (commandTurn && (!command || wakeOnlyActions.has(action))) return;
+		if (commandTurn && (!command || wakeOnlyActions.has(action))) {
+			return this.traceVoice("rejected", { reason: command ? "wake-required" : "no-matching-follow-up-command" });
+		}
 		if (commandTurn) this.showFeedback("heard", utterance.dictation);
 		if (utterance.dialogueContinuation && wakeOnlyActions.has(action)) {
-			return this.resumeRecognizer(this.recognizer, "F");
+			return this.resumeRecognizer(this.recognizer, turn.mode);
 		}
 		const answer = turn && utterance.dictation?.trim() && (utterance.dialogueContinuation || !command);
 		const { MM_OLLAMA_URL, MM_OLLAMA_MODEL } = process.env;
-		if (!action && !answer && !request) return;
+		if (!action && !answer && !request) {
+			if (utterance.text && !utterance.awaiting) this.traceVoice("rejected", { reason: "unmatched-grammar", ms: elapsedMs(started) });
+			return;
+		}
+		this.traceVoice("match", { action: action ?? (answer ? "dialogue-answer" : "unmatched"), wake: utterance.wake === true, ms: elapsedMs(started) });
 		if (!utterance.wake && (action || answer)) this.noteDisplayActivity();
 
 		this.pendingCommand?.abort();
@@ -182,7 +207,7 @@ module.exports = NodeHelper.create({
 			}
 			if (action === "REPEAT" || action === "TRY_AGAIN") {
 				if (action === "TRY_AGAIN" && turn?.retry) return await turn.retry(signal);
-				if (turn) return await this.ask(turn.prompt || this.lastReply || "I’m listening.", turn.answer, signal, turn.retry, turn.commands);
+				if (turn) return await this.ask(turn.prompt || this.lastReply || "I’m listening.", turn.answer, signal, turn.retry, turn.commands, turn.mode);
 				if (action === "TRY_AGAIN") {
 					const screen = await this.youtubeTarget().screen();
 					if (screen === "google") return await this.promptGoogle(signal);
@@ -310,13 +335,22 @@ module.exports = NodeHelper.create({
 					return this.googleQuery ? this.searchGoogle(this.googleQuery, signal) : this.promptGoogle(signal);
 				}
 				return this.youtubeQuery ? this.searchYouTube(this.youtubeQuery, signal) : this.promptSearch(signal);
-			case "OPEN_CALENDAR":
+			case "OPEN_CALENDAR": {
 				this.weatherTopic = null;
 				this.calendarTopic = Date.now();
+				const started = performance.now();
 				await publicBrowser.close();
 				if (signal.aborted) return;
 				this.sendSocketNotification("VOICE_COMMAND", action);
-				if (conversational) return this.listenForCalendar("Calendar’s open. Say day view, week view, or ask what’s next.", signal);
+				this.traceVoice("calendar-dispatch", { action, browserCloseMs: elapsedMs(started) });
+				if (conversational) return this.listenForCalendar("Calendar’s open.", signal);
+				return;
+			}
+			case "CLOSE_CALENDAR":
+				if (!signal.aborted) {
+					this.sendSocketNotification("VOICE_COMMAND", action);
+					this.traceVoice("calendar-dispatch", { action });
+				}
 				return;
 			case "CALENDAR_DAY_VIEW":
 			case "CALENDAR_WEEK_VIEW":
@@ -414,19 +448,19 @@ module.exports = NodeHelper.create({
 		return youtubePanel;
 	},
 
-	async ask (prompt, answer, signal, retry, commands = false) {
+	async ask (prompt, answer, signal, retry, commands = false, mode = commands && !answer ? "C" : "F") {
 		if (signal.aborted) return;
-		this.dialogue = { prompt, answer, retry, commands };
+		this.dialogue = { prompt, answer, retry, commands, mode, ready: !this.recognizer };
 		if (!prompt) {
 			this.showFeedback("followup", "Listening…");
-			return this.resumeRecognizer(this.recognizer, isCommandTurn(this.dialogue) ? "C" : "F");
+			return this.resumeRecognizer(this.recognizer, mode);
 		}
 		await this.reply(prompt, signal, true);
 	},
 
-	listenForCommands (message, signal, answer, retry) {
+	listenForCommands (message, signal, answer, retry, mode) {
 		if (message && !signal.aborted) this.lastReply = message;
-		return this.ask(message, answer, signal, retry, true);
+		return this.ask(message, answer, signal, retry, true, mode);
 	},
 
 	async showCalendarView (view, requestedDate, signal) {
@@ -461,7 +495,7 @@ module.exports = NodeHelper.create({
 			const day = calendarDayRequest(answer);
 			if (day) return this.readCalendar(day, nextSignal);
 			return this.listenForCalendar("Say a date, ask what’s next, or say day view or week view.", nextSignal);
-		});
+		}, undefined, "C");
 	},
 
 	requestWorkoutVolume (action, value, signal) {
@@ -509,9 +543,20 @@ module.exports = NodeHelper.create({
 		if (signal.aborted) return;
 		if (!followup && message) this.lastReply = message;
 		this.showFeedback(followup ? "followup" : "reply", message || "Listening…");
-		await this.withMutedAudio(() => message && speakReply(message, signal), signal).catch((error) => {
-			if (!signal.aborted) Log.warn(`Voice reply audio failed: ${error.message}`);
-		});
+		if (!message) return;
+		const turn = followup ? this.dialogue : undefined;
+		try {
+			await this.speakWithMicGuard(message, signal, turn);
+		} catch (error) {
+			if (signal.aborted) return;
+			Log.warn(`Voice reply audio failed: ${error.message}`);
+			if (turn?.ready === false) {
+				await this.audioQueue;
+				if (!signal.aborted && turn === this.dialogue && !turn.ready && !this.restartRecognizer && !this.playingAudio) {
+					await this.resumeRecognizer(this.recognizer, turn.mode);
+				}
+			}
+		}
 	},
 
 	async speakHelp (more, signal) {
@@ -750,25 +795,45 @@ module.exports = NodeHelper.create({
 	},
 
 	async playAssistantReply (answer, signal) {
-		return this.withMutedAudio(() => {
-			this.showFeedback("assistant-reply", answer);
-			return speakReply(answer, signal);
-		}, signal);
+		if (signal.aborted) return;
+		this.showFeedback("assistant-reply", answer);
+		return this.speakWithMicGuard(answer, signal);
 	},
 
-	withMutedAudio (play, signal) {
+	async speakWithMicGuard (message, signal, turn) {
+		if (!this.recognizer || signal.aborted || this.stopping) return;
+		const started = performance.now();
+		this.traceVoice("reply-prepare");
+		return speakReply(message, signal, (play) => {
+			this.traceVoice("reply-prepared", { ms: elapsedMs(started) });
+			return this.withMutedAudio(play, signal, turn);
+		});
+	},
+
+	withMutedAudio (play, signal, promptedTurn) {
+		const queued = performance.now();
 		const playback = (this.audioQueue ?? Promise.resolve()).then(async () => {
 			const recognizer = this.recognizer;
 			if (!recognizer || signal.aborted || this.stopping) return;
 			this.playingAudio = true;
 			try {
 				await this.setRecognizerMode("M", recognizer);
-				if (!signal.aborted) await play();
+				if (!signal.aborted) {
+					const started = performance.now();
+					this.traceVoice("playback-start", { queueAndMuteMs: elapsedMs(queued) });
+					try {
+						await play();
+					} finally {
+						this.traceVoice("playback-end", { ms: elapsedMs(started) });
+					}
+				}
 			} finally {
 				// Drop pending input while speaker audio drains.
 				await delay(AUDIO_DRAIN_MS);
 				this.playingAudio = false;
-				const nextMode = this.dialogue ? (isCommandTurn(this.dialogue) ? "C" : "F") : this.assistantTurn?.phase === "listening" ? "Q" : "R";
+				const turn = this.dialogue;
+				const ready = turn && (turn.ready !== false || (turn === promptedTurn && !signal.aborted));
+				const nextMode = ready ? turn.mode : this.assistantTurn?.phase === "listening" ? "Q" : "R";
 				await this.resumeRecognizer(recognizer, nextMode);
 			}
 		});
@@ -779,9 +844,14 @@ module.exports = NodeHelper.create({
 	async resumeRecognizer (recognizer, mode = "R") {
 		if (this.stopping || !recognizer || this.recognizer !== recognizer) return;
 		const turn = mode === "F" || mode === "C" ? this.dialogue : null;
+		const started = performance.now();
 		try {
 			await this.setRecognizerMode(mode, recognizer);
-			if (turn && turn === this.dialogue && this.recognizer === recognizer) this.showFeedback("ready", turn.prompt);
+			this.traceVoice("microphone-resumed", { mode, ms: elapsedMs(started) });
+			if (turn && turn === this.dialogue && this.recognizer === recognizer) {
+				turn.ready = true;
+				this.showFeedback("ready", turn.prompt);
+			}
 		} catch (error) {
 			Log.warn(`Voice commands could not resume the microphone: ${error.message}`);
 			if (this.recognizer !== recognizer || this.stopping) return;
@@ -915,9 +985,13 @@ module.exports = NodeHelper.create({
 			if (this.timerEndsAt > Date.now()) this.sendSocketNotification("VOICE_TIMER", this.timerEndsAt);
 		} else if (notification === "VOICE_SCREEN" && ["calendar", "workout"].includes(payload)) {
 			this.mirrorScreen = payload;
-			if (payload === "calendar") this.weatherTopic = null;
+			if (payload === "calendar") {
+				this.weatherTopic = null;
+				this.traceVoice("calendar-screen", { state: "open" });
+			}
 		} else if (notification === "VOICE_SCREEN_CLOSED" && this.mirrorScreen === payload) {
 			this.mirrorScreen = null;
+			if (payload === "calendar") this.traceVoice("calendar-screen", { state: "closed" });
 		} else if (notification === "VOICE_CALENDAR_DATA") {
 			this.calendarEvents = normalizeEvents(payload);
 		} else if (notification === "WORKOUT_VOLUME_REPORT" && this.workoutVolumeRequest?.requestId === payload?.requestId) {

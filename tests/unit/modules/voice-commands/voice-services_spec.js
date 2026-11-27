@@ -59,7 +59,8 @@ function setupHelper (runtime = process, dependencies = {}) {
 		submitSearchField: vi.fn().mockResolvedValue(null)
 	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
-	const speakReply = vi.fn().mockResolvedValue(undefined);
+	const playReply = vi.fn().mockResolvedValue(undefined);
+	const speakReply = vi.fn((_text, _signal, playAudibly = (play) => play()) => playAudibly(playReply));
 	const imports = {
 		node_helper: { create: (definition) => definition },
 		"../workout/youtube-browser.js": { publicYouTube },
@@ -75,6 +76,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 	helper.youtubePanel = youtubePanel;
 	helper.readAssistantSettings = readAssistantSettings;
 	helper.speakReply = speakReply;
+	helper.playReply = playReply;
 	vi.stubEnv("MM_OLLAMA_URL", "http://dylan-pc.local:11434");
 	vi.stubEnv("MM_OLLAMA_MODEL", "test-model");
 	vi.stubEnv("MM_YOUTUBE_API_KEY", "");
@@ -107,14 +109,15 @@ function setupDisplay () {
  * Attach a recognizer that acknowledges question and resume modes.
  * @param {object} helper Voice helper.
  * @param {boolean} holdMute Wait for the test to acknowledge mute mode.
+ * @param {string[]} heldModes Additional modes to acknowledge manually.
  * @returns {EventEmitter} The simulated recognizer.
  */
-function attachRecognizer (helper, holdMute = false) {
+function attachRecognizer (helper, holdMute = false, heldModes = []) {
 	const recognizer = new EventEmitter();
 	recognizer.stdin = {
 		writable: true,
 		write: vi.fn((mode) => {
-			if (mode !== "M" || !holdMute) queueMicrotask(() => helper.handleRecognition({ mode }));
+			if ((mode !== "M" || !holdMute) && !heldModes.includes(mode)) queueMicrotask(() => helper.handleRecognition({ mode }));
 		})
 	};
 	helper.recognizer = recognizer;
@@ -122,6 +125,113 @@ function attachRecognizer (helper, holdMute = false) {
 }
 
 describe("voice command services", () => {
+	it("keeps calendar controls responsive during silent reply synthesis", async () => {
+		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
+		const started = Promise.withResolvers();
+		const finishSynthesis = Promise.withResolvers();
+		const playObsoleteReply = vi.fn();
+		helper.speakReply.mockImplementationOnce(async (_message, signal, playAudibly = (play) => play()) => {
+			started.resolve();
+			await finishSynthesis.promise;
+			if (!signal.aborted) await playAudibly(playObsoleteReply);
+		});
+		const say = (action) => helper.handleRecognition({ text: `hey magic ${action} calendar`, dictation: `${action} calendar`, wake: true });
+		const actions = () => helper.sendSocketNotification.mock.calls
+			.filter(([event]) => event === "VOICE_COMMAND").map(([, command]) => command);
+		const opening = say("open");
+		await started.promise;
+		const mutedDuringSynthesis = recognizer.stdin.write.mock.calls.some(([mode]) => mode === "M");
+		await helper.handleRecognition({ preview: "close calendar", wake: true });
+		await helper.handleRecognition({ text: "[unk] close calendar" });
+		const actionsAfterMissedWake = actions();
+		await say("close");
+		const actionsBeforeReply = actions();
+		finishSynthesis.resolve();
+		await opening;
+
+		expect(mutedDuringSynthesis).toBe(false);
+		expect(actionsAfterMissedWake).toEqual(["OPEN_CALENDAR"]);
+		expect(actionsBeforeReply).toEqual(["OPEN_CALENDAR", "CLOSE_CALENDAR"]);
+		expect(playObsoleteReply).not.toHaveBeenCalled();
+		await say("open");
+		expect(recognizer.stdin.write).toHaveBeenLastCalledWith("C");
+		await say("close");
+		expect(actions()).toEqual(["OPEN_CALENDAR", "CLOSE_CALENDAR", "OPEN_CALENDAR", "CLOSE_CALENDAR"]);
+	});
+
+	it("logs command stages only when timing is enabled and omits speech text", async () => {
+		const logger = { info: vi.fn(), warn: vi.fn() };
+		const helper = setupHelper(process, { logger });
+		vi.stubEnv("MM_VOICE_TIMING", "");
+		await helper.handleRecognition({ dictation: "open calendar", wake: true });
+		expect(logger.info).not.toHaveBeenCalled();
+		vi.stubEnv("MM_VOICE_TIMING", "1");
+		await helper.handleRecognition({ text: "[unk] private words" });
+		await helper.handleRecognition({ dictation: "close calendar", wake: true });
+		const events = logger.info.mock.calls.map(([line]) => JSON.parse(line.slice("Voice timing ".length)));
+		expect(events).toEqual(expect.arrayContaining([
+			expect.objectContaining({ event: "rejected", reason: "unmatched-grammar" }),
+			expect.objectContaining({ event: "match", action: "CLOSE_CALENDAR", wake: true }),
+			expect.objectContaining({ event: "calendar-dispatch", action: "CLOSE_CALENDAR" })
+		]));
+		expect(JSON.stringify(events)).not.toContain("private words");
+	});
+
+	it("arms a calendar confirmation only after the readback and microphone acknowledgement", async () => {
+		const calendar = { name: "G&D Shared", zone: "America/New_York", add: vi.fn().mockResolvedValue({}) };
+		const helper = setupHelper(process, {
+			"../calendar-panel/calendar-voice.js": {
+				...CalendarVoice, editEvent: (...args) => CalendarVoice.editEvent(...args, calendar)
+			}
+		});
+		const recognizer = attachRecognizer(helper, false, ["F"]);
+		const started = Promise.withResolvers();
+		const finishSynthesis = Promise.withResolvers();
+		helper.speakReply.mockImplementationOnce(async (_message, signal, playAudibly = (play) => play()) => {
+			started.resolve();
+			await finishSynthesis.promise;
+			if (!signal.aborted) await playAudibly(helper.playReply);
+		});
+		const sayYes = () => helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
+
+		const asking = helper.handleRecognition({ wake: true, dictation: "add spin class tomorrow at six PM" });
+		await started.promise;
+		const duringSynthesis = sayYes();
+		await Promise.resolve();
+		const savesDuringSynthesis = calendar.add.mock.calls.length;
+		finishSynthesis.resolve();
+		await vi.waitFor(() => expect(recognizer.stdin.write).toHaveBeenLastCalledWith("F"));
+		const beforeAcknowledgement = sayYes();
+		await Promise.resolve();
+		const savesBeforeAcknowledgement = calendar.add.mock.calls.length;
+		await helper.handleRecognition({ mode: "F" });
+		await Promise.all([asking, duringSynthesis, beforeAcknowledgement]);
+
+		expect(savesDuringSynthesis).toBe(0);
+		expect(savesBeforeAcknowledgement).toBe(0);
+		await sayYes();
+		expect(calendar.add).toHaveBeenCalledOnce();
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
+	});
+
+	it("keeps a visible confirmation usable if reply preparation fails before playback", async () => {
+		const calendar = { name: "G&D Shared", zone: "America/New_York", add: vi.fn().mockResolvedValue({}) };
+		const helper = setupHelper(process, {
+			"../calendar-panel/calendar-voice.js": {
+				...CalendarVoice, editEvent: (...args) => CalendarVoice.editEvent(...args, calendar)
+			}
+		});
+		const recognizer = attachRecognizer(helper);
+		helper.speakReply.mockRejectedValueOnce(new Error("synthesis unavailable"));
+		await helper.handleRecognition({ wake: true, dictation: "add spin class tomorrow at six PM" });
+		expect(recognizer.stdin.write).toHaveBeenCalledExactlyOnceWith("F");
+		expect(helper.dialogue.ready).toBe(true);
+		expect(calendar.add).not.toHaveBeenCalled();
+		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
+		expect(calendar.add).toHaveBeenCalledOnce();
+	});
+
 	it("wakes on the wake phrase and opens the calendar from the same sentence", async () => {
 		const { helper, power, motion } = setupDisplay();
 		helper.setListening(true);
@@ -186,7 +296,7 @@ describe("voice command services", () => {
 		const question = "what is a good exercise to start with when I have been sitting all day";
 		const reply = helper.handleRecognition({ assistantQuestion: question });
 		await vi.waitFor(() => expect(recognizer.stdin.write).toHaveBeenLastCalledWith("M"));
-		expect(helper.speakReply).not.toHaveBeenCalled();
+		expect(helper.playReply).not.toHaveBeenCalled();
 		await helper.handleRecognition({ mode: "M" });
 		await reply;
 
@@ -197,7 +307,8 @@ describe("voice command services", () => {
 		expect(payload).toMatchObject({ model: "gemma:latest", stream: false });
 		expect(payload.messages.map(({ role }) => role)).toEqual(["system", "user"]);
 		expect(payload.messages[1]).toEqual({ role: "user", content: question });
-		expect(helper.speakReply).toHaveBeenCalledExactlyOnceWith(answer, expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenCalledExactlyOnceWith(answer, expect.any(AbortSignal), expect.any(Function));
+		expect(helper.playReply).toHaveBeenCalledOnce();
 		expect(recognizer.stdin.write.mock.calls).toEqual([["Q"], ["M"], ["R"]]);
 		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "assistant-reply", text: answer });
 		expect(helper.assistantTurn).toBeNull();
@@ -260,7 +371,7 @@ describe("voice command services", () => {
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", {
 			action: "OPEN_YOUTUBE_PANEL", value: { action: "home", query: undefined }
 		});
-		expect(helper.speakReply).toHaveBeenLastCalledWith("What should I search for?", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("What should I search for?", expect.any(AbortSignal), expect.any(Function));
 		expect(recognizer.stdin.write.mock.calls).toEqual([["M"], ["F"]]);
 
 		helper.youtubePanel.opened = true;
@@ -268,20 +379,20 @@ describe("voice command services", () => {
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", {
 			action: "OPEN_YOUTUBE_PANEL", value: { action: "search", query: "twenty minute cycling workout" }
 		});
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Say a number, part of a title, or scroll down.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Say a number, part of a title, or scroll down.", expect.any(AbortSignal), expect.any(Function));
 		await say("school down", true, "scroll down");
 		await say("scroll up a bit on youtube", true);
 		await say("volume up", true);
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Choose a video first, then adjust the volume.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Choose a video first, then adjust the volume.", expect.any(AbortSignal), expect.any(Function));
 		helper.youtubePanel.results.mockResolvedValueOnce({ id: "first-visible-video" });
 		let playback;
 		helper.youtubePanel.controlYouTube.mockReturnValueOnce(new Promise((resolve) => { playback = resolve; }));
 		const selecting = say("play 1 on youtube", true);
 		await vi.waitFor(() => expect(helper.youtubePanel.controlYouTube).toHaveBeenCalledWith("play", "first-visible-video", expect.any(AbortSignal)));
-		expect(helper.speakReply).not.toHaveBeenCalledWith("Playing.", expect.any(AbortSignal));
+		expect(helper.speakReply).not.toHaveBeenCalledWith("Playing.", expect.any(AbortSignal), expect.any(Function));
 		playback(true);
 		await selecting;
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Playing.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Playing.", expect.any(AbortSignal), expect.any(Function));
 		expect(helper.youtubePanel.results.mock.calls.map((args) => args.slice(0, 2))).toEqual([["scroll", 1], ["scroll", -1], ["select", 1]]);
 		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "ready", text: "Playing." });
 		expect(recognizer.stdin.write).toHaveBeenLastCalledWith("C");
@@ -292,13 +403,13 @@ describe("voice command services", () => {
 		helper.youtubePanel.controlYouTube.mockResolvedValueOnce({ volume: 65, muted: false, changed: true });
 		await say("turn the volume up by fifteen percent", true);
 		expect(helper.youtubePanel.controlYouTube).toHaveBeenLastCalledWith("volume-up", undefined, expect.any(AbortSignal), 15);
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Volume 65 percent.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Volume 65 percent.", expect.any(AbortSignal), expect.any(Function));
 		await say("pause it", true);
 		expect(helper.youtubePanel.controlYouTube).toHaveBeenLastCalledWith("pause", undefined, expect.any(AbortSignal), undefined);
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Paused.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Paused.", expect.any(AbortSignal), expect.any(Function));
 		await say("skid add", true);
 		expect(helper.youtubePanel.skipAd).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Ad skipped.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Ad skipped.", expect.any(AbortSignal), expect.any(Function));
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 		expect(helper.publicYouTube.results).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
@@ -531,7 +642,7 @@ describe("voice command services", () => {
 		const helper = setupHelper();
 		const recognizer = attachRecognizer(helper, true);
 		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
-		helper.speakReply.mockRejectedValueOnce(new Error("No audio output"));
+		helper.playReply.mockRejectedValueOnce(new Error("No audio output"));
 		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
 			ok: true,
 			json: () => Promise.resolve({ message: { content: "Try a gentle stretch." } })
@@ -672,7 +783,7 @@ describe("voice command services", () => {
 		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
 		expect(calendar.move).toHaveBeenCalledOnce();
 		expect(calendar.move.mock.calls[0][0]).toBe(event);
-		expect(helper.speakReply).toHaveBeenLastCalledWith("Event moved.", expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Event moved.", expect.any(AbortSignal), expect.any(Function));
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
 	});
 
