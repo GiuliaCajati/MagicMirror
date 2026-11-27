@@ -184,6 +184,23 @@ Module.register("workout", {
 		else this.playback.pending.push(control);
 	},
 
+	startVideo () {
+		if (this.overlay?.isConnected && !this.searchResults) {
+			this.controlPlayback((player) => player.playVideo());
+		} else {
+			this.openOverlay();
+		}
+	},
+
+	changeVolume (amount) {
+		this.controlPlayback((player) => {
+			const volume = player.getVolume();
+			if (!Number.isFinite(volume)) return;
+			player.setVolume(Math.min(100, Math.max(0, volume + amount)));
+			if (amount > 0 && player.isMuted()) player.unMute();
+		});
+	},
+
 	seekBy (seconds) {
 		this.controlPlayback((player) => {
 			const current = player.getCurrentTime();
@@ -251,10 +268,13 @@ Module.register("workout", {
 	notificationReceived (notification, payload) {
 		switch (notification) {
 			case "START_WORKOUT": this.openOverlay(); break;
+			case "START_VIDEO": this.startVideo(); break;
 			case "STOP_WORKOUT":
 			case "CALENDAR_PANEL_OPEN": this.closeOverlay(); break;
 			case "PAUSE_WORKOUT": this.controlPlayback((player) => player.pauseVideo()); break;
 			case "RESUME_WORKOUT": this.controlPlayback((player) => player.playVideo()); break;
+			case "WORKOUT_VOLUME_UP": this.changeVolume(10); break;
+			case "WORKOUT_VOLUME_DOWN": this.changeVolume(-10); break;
 			case "REWIND_WORKOUT": this.seekBy(-30); break;
 			case "ADVANCE_WORKOUT": this.seekBy(30); break;
 			case "PLAY_SAVED_WORKOUT": this.playSavedWorkout(payload); break;

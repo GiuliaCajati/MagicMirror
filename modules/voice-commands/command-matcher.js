@@ -18,8 +18,11 @@ const spokenTargets = {
 };
 
 const fixedPhrases = new Map([
-	["PAUSE_WORKOUT", ["pause", "pause workout", "pause my workout", "pause the workout"]],
-	["RESUME_WORKOUT", ["resume", "resume workout", "resume my workout", "resume the workout", "keep playing"]],
+	["START_VIDEO", ["start video", "start the video", "play video", "play the video"]],
+	["PAUSE_WORKOUT", ["pause", "pause video", "pause the video", "pause workout", "pause my workout", "pause the workout"]],
+	["RESUME_WORKOUT", ["resume", "resume video", "resume the video", "resume workout", "resume my workout", "resume the workout", "keep playing"]],
+	["WORKOUT_VOLUME_UP", ["volume up", "turn up the volume", "turn the volume up", "put the volume up", "put volume up"]],
+	["WORKOUT_VOLUME_DOWN", ["volume down", "turn down the volume", "turn the volume down", "put the volume down", "put volume down"]],
 	["REWIND_WORKOUT", ["go back thirty seconds", "go back 30 seconds"]],
 	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds"]],
 	["OPEN_YOUTUBE", ["open youtube", "open you tube"]]

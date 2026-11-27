@@ -19,7 +19,14 @@ describe("mirror voice commands", () => {
 		["close wokrout", "STOP_WORKOUT"],
 		["Hey Magic, pause my workout", "PAUSE_WORKOUT"],
 		["Hey Magic, pause", "PAUSE_WORKOUT"],
+		["Hey Magic, pause video", "PAUSE_WORKOUT"],
+		["Hey Magic, start video", "START_VIDEO"],
+		["Hey Magic, play the video", "START_VIDEO"],
 		["Hey Magic, resume my workout", "RESUME_WORKOUT"],
+		["Hey Magic, volume up", "WORKOUT_VOLUME_UP"],
+		["Hey Magic, volume down", "WORKOUT_VOLUME_DOWN"],
+		["Hey Magic, put volume up", "WORKOUT_VOLUME_UP"],
+		["Hey Magic, turn down the volume", "WORKOUT_VOLUME_DOWN"],
 		["Hey Mirror, keep playing", "RESUME_WORKOUT"],
 		["Hey Magic, go back 30 seconds", "REWIND_WORKOUT"],
 		["Hey Magic, skip ahead thirty seconds", "ADVANCE_WORKOUT"],
@@ -59,6 +66,8 @@ describe("mirror voice commands", () => {
 			"[unk]",
 			"hey magic search you tube for [unk]",
 			"hey magic pause my workout",
+			"hey magic start video",
+			"hey magic volume down",
 			"hey mirror keep playing"
 		];
 		expect(commandGrammar).toEqual(expect.arrayContaining(phrases));

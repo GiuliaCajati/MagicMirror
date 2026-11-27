@@ -28,8 +28,10 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Open calendar / close calendar                | Opens or closes the calendar panel                                                         |
 | Start my workout / stop workout               | Opens or closes the default workout                                                        |
-| Pause my workout / pause                      | Pauses the workout player, including on a repeated pause                                   |
+| Start video                                   | Plays the current workout or opens the default workout                                     |
+| Pause video / pause my workout                | Pauses the workout player, including on a repeated pause                                   |
 | Resume my workout / keep playing              | Resumes the workout player                                                                 |
+| Volume up / volume down                       | Adjusts the workout player's volume by 10 percentage points. Volume up also unmutes it.    |
 | Go back 30 seconds / skip ahead 30 seconds    | Seeks in the current workout video                                                         |
 | Play my smile                                 | Opens the existing `:)` workout                                                            |
 | Open YouTube                                  | Opens YouTube in the Pi's default browser                                                  |

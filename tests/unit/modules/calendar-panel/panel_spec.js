@@ -170,7 +170,7 @@ describe("calendar panel interactions", () => {
 		expect(document.querySelector(".workout-overlay")).toBeNull();
 	});
 
-	it("targets the current YouTube iframe with explicit transport and bounded seek commands", async () => {
+	it("targets the current YouTube iframe with transport, seek, and volume commands", async () => {
 		const { workout, window, document } = setupModules();
 		const player = {
 			pauseVideo: vi.fn(),
@@ -178,11 +178,15 @@ describe("calendar panel interactions", () => {
 			seekTo: vi.fn(),
 			getCurrentTime: vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(55).mockReturnValue(115),
 			getDuration: vi.fn().mockReturnValue(120),
+			getVolume: vi.fn().mockReturnValueOnce(50).mockReturnValueOnce(95).mockReturnValue(5),
+			setVolume: vi.fn(),
+			isMuted: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+			unMute: vi.fn(),
 			destroy: vi.fn()
 		};
 		const Player = vi.fn(function () { return player; });
 		window.YT = { Player };
-		workout.notificationReceived("START_WORKOUT");
+		workout.notificationReceived("START_VIDEO");
 		const iframe = workout.overlay.querySelector("iframe");
 		const embed = new URL(iframe.src);
 		expect(embed.searchParams.get("enablejsapi")).toBe("1");
@@ -197,16 +201,26 @@ describe("calendar panel interactions", () => {
 		workout.notificationReceived("PAUSE_WORKOUT");
 		expect(player.pauseVideo).toHaveBeenCalledTimes(2);
 		expect(player.playVideo).not.toHaveBeenCalled();
-		workout.notificationReceived("RESUME_WORKOUT");
+		workout.notificationReceived("START_VIDEO");
 		expect(player.playVideo).toHaveBeenCalledTimes(1);
+		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
+		workout.notificationReceived("RESUME_WORKOUT");
+		expect(player.playVideo).toHaveBeenCalledTimes(2);
 		workout.notificationReceived("REWIND_WORKOUT");
 		workout.notificationReceived("ADVANCE_WORKOUT");
 		workout.notificationReceived("ADVANCE_WORKOUT");
 		expect(player.seekTo.mock.calls).toEqual([[0, true], [85, true], [120, true]]);
+		workout.notificationReceived("WORKOUT_VOLUME_UP");
+		workout.notificationReceived("WORKOUT_VOLUME_UP");
+		workout.notificationReceived("WORKOUT_VOLUME_DOWN");
+		expect(player.setVolume.mock.calls).toEqual([[60], [100], [0]]);
+		expect(player.unMute).toHaveBeenCalledTimes(1);
 		workout.notificationReceived("STOP_WORKOUT");
 		workout.notificationReceived("PAUSE_WORKOUT");
+		workout.notificationReceived("WORKOUT_VOLUME_UP");
 		expect(player.destroy).toHaveBeenCalledTimes(1);
 		expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+		expect(player.setVolume).toHaveBeenCalledTimes(3);
 	});
 
 	it("plays a saved video or playlist and only selects a result from the visible list", () => {
