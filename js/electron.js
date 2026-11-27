@@ -1,9 +1,15 @@
 "use strict";
 
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
 const electron = require("electron");
 const core = require("./app");
 const Log = require("./logger");
 const { applyElectronSwitches } = require("./electron_helper");
+
+// The local workout module is included in this checkout.
+const youtubePanelPath = join(__dirname, "../modules/workout/youtube-panel.js");
+const youtubePanel = existsSync(youtubePanelPath) ? require(youtubePanelPath).youtubePanel : null;
 
 // Config
 let config = process.env.config ? JSON.parse(process.env.config) : {};
@@ -85,9 +91,6 @@ function createWindow () {
 		Date.now = () => __DateNow() + __DateNowOffset;
 	}
 
-	// Create the browser window.
-	mainWindow = new BrowserWindow(electronOptions);
-
 	/*
 	 * and load the index.html of the app.
 	 * If config.address is not defined or is an empty string (listening on all interfaces), connect to localhost
@@ -102,7 +105,18 @@ function createWindow () {
 
 	let address = (config.address === void 0) | (config.address === "") | (config.address === "0.0.0.0") | (config.address === "::") ? (config.address = "localhost") : config.address;
 	const port = process.env.MM_PORT || config.port;
-	mainWindow.loadURL(`${prefix}${address}:${port}`);
+	const mirrorUrl = `${prefix}${address}:${port}`;
+	const webPreferences = electronOptions.webPreferences;
+	const useYouTubePanel = youtubePanel && !webPreferences?.preload && webPreferences?.contextIsolation !== false;
+	const mirrorOptions = { ...electronOptions };
+	if (useYouTubePanel) {
+		mirrorOptions.webPreferences = { ...webPreferences, preload: join(__dirname, "../modules/workout/youtube-panel-preload.js") };
+	}
+	mainWindow = new BrowserWindow(mirrorOptions);
+	if (useYouTubePanel) {
+		youtubePanel.attach(mainWindow, electron, mirrorUrl, (error) => Log.warn(`Could not load YouTube in the workout panel: ${error.message}`));
+	}
+	mainWindow.loadURL(mirrorUrl);
 
 	// Open the DevTools if run with "node --run start:dev"
 	if (process.argv.includes("dev")) {
@@ -174,6 +188,7 @@ app.on("activate", function () {
 app.on("before-quit", async (event) => {
 	Log.log("Shutting down server...");
 	event.preventDefault();
+	youtubePanel?.close();
 	setTimeout(() => {
 		process.exit(0);
 	}, 3000); // Force-quit after 3 seconds.
@@ -185,6 +200,7 @@ app.on("before-quit", async (event) => {
  * Handle errors from self-signed certificates
  */
 app.on("certificate-error", (event, webContents, url, error, certificate, callback) => {
+	if (youtubePanel?.owns(webContents)) return;
 	event.preventDefault();
 	callback(true);
 });

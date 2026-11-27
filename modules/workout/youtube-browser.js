@@ -195,6 +195,14 @@ class ChromiumSession {
 		return this.showPage(target, onGoogle ? googlePage(query).href : youtubeResults, !onGoogle);
 	}
 
+	async searchGoogleIfActive (query) {
+		const { targetInfos } = await this.send("Target.getTargets");
+		const target = targetInfos.find(({ targetId, type }) => type === "page" && targetId === this.targetId);
+		if (!GOOGLE_ORIGINS.has(URL.parse(target?.url ?? "")?.origin)) return false;
+		await this.showPage(target, googlePage(query).href);
+		return true;
+	}
+
 	async play () {
 		const homePage = youtubePage().href;
 		const target = await this.getPage(homePage);
@@ -340,6 +348,19 @@ class YouTubeBrowser {
 		return this.openOrUseCurrent(youtubePage(query).href, (session) => session.searchCurrent(query));
 	}
 
+	async searchGoogleIfActive (query) {
+		const launching = this.current;
+		if (!launching) return false;
+		const session = await launching.catch(() => null);
+		if (!session) return false;
+		try {
+			return (await this.navigate(launching, session, () => session.searchGoogleIfActive(query))) === true;
+		} catch (error) {
+			if (launching !== this.current || session.closed) return false;
+			throw error;
+		}
+	}
+
 	play () {
 		return this.openOrUseCurrent(youtubePage().href, (session) => session.play());
 	}
@@ -391,4 +412,4 @@ class YouTubeBrowser {
 	}
 }
 
-module.exports = { publicYouTube: new YouTubeBrowser(), YouTubeBrowser };
+module.exports = { publicYouTube: new YouTubeBrowser(), YouTubeBrowser, youtubePage };

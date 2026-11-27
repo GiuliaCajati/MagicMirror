@@ -153,6 +153,27 @@ describe("public mirror Chromium launcher", () => {
 		await browser.close();
 	});
 
+	it("runs a Google-only search on the managed Google tab without launching or redirecting other tabs", async () => {
+		const requests = [];
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		expect(await browser.searchGoogleIfActive(query)).toBe(false);
+		expect(launch).not.toHaveBeenCalled();
+
+		await browser.openGoogle();
+		expect(await browser.searchGoogleIfActive(query)).toBe(true);
+		await browser.openChatGPT();
+		expect(await browser.searchGoogleIfActive(query)).toBe(false);
+		await browser.open();
+		expect(await browser.searchGoogleIfActive(query)).toBe(false);
+		await browser.close();
+		expect(await browser.searchGoogleIfActive(query)).toBe(false);
+
+		expect(launch).toHaveBeenCalledTimes(1);
+		const navigations = requests.filter(({ method }) => method === "Page.navigate");
+		expect(navigations.map(({ params }) => params.url)).toEqual([googleResults, chatGPTPage, homePage]);
+	});
+
 	it("opens YouTube from Google for play and attempts to resume an existing watch page", async () => {
 		const requests = [];
 		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests));

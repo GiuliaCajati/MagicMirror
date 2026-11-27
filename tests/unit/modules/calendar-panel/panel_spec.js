@@ -38,11 +38,16 @@ function registerModule (source, globals) {
 }
 
 /**
-	* Create the custom modules in a lightweight DOM with panel notifications wired together.
+ * Create the custom modules in a lightweight DOM with panel notifications wired together.
+ * @param {object} [options] Optional APIs supplied by the desktop renderer.
+ * @param {object} [options.browser] Public YouTube bridge.
+ * @param {typeof ResizeObserver} [options.ResizeObserver] Observer used to track player layout.
  * @returns {object} The modules and test DOM.
  */
-function setupModules () {
+function setupModules ({ browser, ResizeObserver } = {}) {
 	dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
+	dom.window.mmWorkoutYouTube = browser;
+	dom.window.ResizeObserver = ResizeObserver;
 	const calendar = registerModule(calendarSource, { document: dom.window.document, window: dom.window });
 	const workout = registerModule(workoutSource, { document: dom.window.document, window: dom.window });
 	calendar.sendNotification = (notification) => {
@@ -53,6 +58,7 @@ function setupModules () {
 		if (notification === "WORKOUT_PANEL_OPEN") calendar.notificationReceived(notification);
 	};
 	calendar.start();
+	workout.start();
 	return { calendar, workout, window: dom.window, document: dom.window.document };
 }
 
@@ -170,7 +176,7 @@ describe("calendar panel interactions", () => {
 		expect(document.querySelector(".workout-overlay")).toBeNull();
 	});
 
-	it("opens public YouTube from the workout toolbar and retains the embedded player", () => {
+	it("uses the standalone YouTube launcher when the desktop bridge is unavailable", () => {
 		const { workout } = setupModules();
 		workout.sendSocketNotification = vi.fn();
 		workout.getDom().querySelector(".workout-button").click();
@@ -178,6 +184,87 @@ describe("calendar panel interactions", () => {
 		const button = [...workout.overlay.querySelectorAll("button")].find((control) => control.textContent === "Open YouTube");
 		button.click();
 		expect(workout.sendSocketNotification).toHaveBeenCalledWith("OPEN_PUBLIC_YOUTUBE");
+		workout.notificationReceived("OPEN_YOUTUBE_PANEL", { action: "home" });
+		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
+	});
+
+	it("opens public YouTube in the workout panel and updates the same bounds when resized", () => {
+		const browser = { open: vi.fn(), resize: vi.fn(), close: vi.fn() };
+		const observer = { observe: vi.fn(), disconnect: vi.fn() };
+		const ResizeObserver = vi.fn(function () { return observer; });
+		const { calendar, workout, window, document } = setupModules({ browser, ResizeObserver });
+		const bounds = { x: 12, y: 456, width: 776, height: 332 };
+		const measure = vi.spyOn(window.Element.prototype, "getBoundingClientRect").mockReturnValue(bounds);
+		workout.openOverlay();
+		const iframe = workout.overlay.querySelector("iframe");
+		const button = [...workout.overlay.querySelectorAll("button")].find((control) => control.textContent === "Open YouTube");
+		button.click();
+
+		const overlay = workout.overlay;
+		const content = overlay.querySelector(".workout-overlay-player");
+		expect(overlay.getAttribute("aria-label")).toBe("YouTube");
+		expect(document.querySelectorAll(".workout-overlay")).toHaveLength(1);
+		expect(overlay.querySelector("iframe")).toBeNull();
+		expect(iframe.src).toBe("about:blank");
+		expect(browser.open).toHaveBeenCalledWith({ action: "home" }, bounds);
+		expect(observer.observe).toHaveBeenCalledWith(content);
+
+		const search = { action: "search", query: "20-minute beginner Pilates" };
+		workout.notificationReceived("OPEN_YOUTUBE_PANEL", search);
+		expect(browser.open).toHaveBeenLastCalledWith(search, bounds);
+		expect(workout.overlay).toBe(overlay);
+		const resized = { ...bounds, width: 600 };
+		measure.mockReturnValue(resized);
+		ResizeObserver.mock.calls[0][0]();
+		expect(browser.resize).toHaveBeenCalledExactlyOnceWith(resized);
+
+		calendar.openPanel();
+		expect(document.querySelector(".workout-overlay")).toBeNull();
+		expect(browser.close).toHaveBeenCalledOnce();
+		expect(observer.disconnect).toHaveBeenCalledOnce();
+		window.dispatchEvent(new window.Event("resize"));
+		expect(browser.resize).toHaveBeenCalledOnce();
+	});
+
+	it("opens public YouTube from bare play and routes playback to the active native pane", () => {
+		const browser = { open: vi.fn(), control: vi.fn(), close: vi.fn(), onClose: vi.fn() };
+		const { document, workout, window } = setupModules({ browser });
+		const voice = registerModule(voiceSource, { document, window });
+		voice.sendNotification = (notification, payload) => workout.notificationReceived(notification, payload);
+		const command = { action: "OPEN_YOUTUBE_PANEL", value: { action: "play" } };
+		voice.socketNotificationReceived("VOICE_COMMAND", command);
+		const overlay = workout.overlay;
+		expect(browser.open).toHaveBeenCalledWith({ action: "play" }, expect.any(Object));
+		expect(overlay.getAttribute("aria-label")).toBe("YouTube");
+		voice.socketNotificationReceived("VOICE_COMMAND", command);
+		expect(browser.open).toHaveBeenCalledTimes(2);
+		expect(workout.overlay).toBe(overlay);
+
+		for (const action of ["PAUSE_WORKOUT", "PAUSE_WORKOUT", "RESUME_WORKOUT", "START_VIDEO", "REWIND_WORKOUT", "ADVANCE_WORKOUT", "WORKOUT_VOLUME_UP", "WORKOUT_VOLUME_DOWN"]) {
+			voice.socketNotificationReceived("VOICE_COMMAND", action);
+		}
+		expect(browser.control.mock.calls).toEqual([["pause"], ["pause"], ["play"], ["play"], ["rewind"], ["advance"], ["volume-up"], ["volume-down"]]);
+
+		browser.onClose.mock.calls[0][0]();
+		expect(workout.overlay).toBeNull();
+		expect(browser.close).not.toHaveBeenCalled();
+		voice.socketNotificationReceived("VOICE_COMMAND", command);
+		window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+		expect(workout.overlay).toBeNull();
+		expect(browser.close).toHaveBeenCalledOnce();
+	});
+
+	it("switches from public YouTube to the saved workout when starting a workout explicitly", () => {
+		const browser = { open: vi.fn(), close: vi.fn() };
+		const { workout, document } = setupModules({ browser });
+		workout.notificationReceived("OPEN_YOUTUBE_PANEL", { action: "search", query: "Pilates" });
+		workout.notificationReceived("START_WORKOUT");
+		const iframe = workout.overlay.querySelector("iframe");
+		expect(iframe.src).toContain("/embed/sample");
+		expect(browser.close).toHaveBeenCalledOnce();
+		expect(document.querySelectorAll(".workout-overlay")).toHaveLength(1);
+
+		workout.notificationReceived("CLOSE_YOUTUBE_PANEL");
 		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
 	});
 
@@ -206,7 +293,8 @@ describe("calendar panel interactions", () => {
 	});
 
 	it("targets the current YouTube iframe with transport, seek, and volume commands", async () => {
-		const { workout, window, document } = setupModules();
+		const browser = { open: vi.fn() };
+		const { workout, window, document } = setupModules({ browser });
 		const player = {
 			pauseVideo: vi.fn(),
 			playVideo: vi.fn(),
@@ -241,6 +329,10 @@ describe("calendar panel interactions", () => {
 		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
 		workout.notificationReceived("RESUME_WORKOUT");
 		expect(player.playVideo).toHaveBeenCalledTimes(2);
+		workout.notificationReceived("OPEN_YOUTUBE_PANEL", { action: "play" });
+		expect(player.playVideo).toHaveBeenCalledTimes(3);
+		expect(browser.open).not.toHaveBeenCalled();
+		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
 		workout.notificationReceived("REWIND_WORKOUT");
 		workout.notificationReceived("ADVANCE_WORKOUT");
 		workout.notificationReceived("ADVANCE_WORKOUT");

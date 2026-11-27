@@ -5,6 +5,13 @@ Module.register("workout", {
 	playback: null,
 	youtubeAPI: null,
 	searchResults: null,
+	publicYouTube: null,
+
+	start () {
+		window.mmWorkoutYouTube?.onClose?.(() => {
+			if (this.publicYouTube) this.closeOverlay(false);
+		});
+	},
 
 	getDom () {
 		const wrapper = document.createElement("div");
@@ -38,7 +45,7 @@ Module.register("workout", {
 	},
 
 	openOverlay (url = this.config.url, replace = false) {
-		if (this.overlay?.isConnected && !replace && !this.searchResults) return;
+		if (this.overlay?.isConnected && !replace && !this.searchResults && !this.publicYouTube) return;
 		if (!url) {
 			Log.error("Workout URL is missing from the workout module configuration");
 			return;
@@ -58,7 +65,33 @@ Module.register("workout", {
 		}
 	},
 
-	createOverlay (label) {
+	openPublicYouTube (request) {
+		const browser = window.mmWorkoutYouTube;
+		if (!browser) return false;
+		if (request.action === "play" && this.overlay?.isConnected && this.playback) {
+			this.startVideo();
+			return true;
+		}
+		if (!this.publicYouTube) {
+			const content = this.createOverlay("YouTube", { showYouTubeButton: false });
+			const resize = () => {
+				if (this.publicYouTube?.content === content) browser.resize(this.getPlayerBounds(content));
+			};
+			const observer = window.ResizeObserver ? new window.ResizeObserver(resize) : null;
+			this.publicYouTube = { content, resize, observer };
+			observer?.observe(content);
+			window.addEventListener("resize", resize);
+		}
+		browser.open(request, this.getPlayerBounds(this.publicYouTube.content));
+		return true;
+	},
+
+	getPlayerBounds (content) {
+		const { x, y, width, height } = content.getBoundingClientRect();
+		return { x, y, width, height };
+	},
+
+	createOverlay (label, { showYouTubeButton = true } = {}) {
 		this.closeOverlay();
 		this.sendNotification("WORKOUT_PANEL_OPEN");
 
@@ -74,19 +107,25 @@ Module.register("workout", {
 		const title = document.createElement("div");
 		title.className = "workout-overlay-title";
 		title.textContent = label;
+		toolbar.appendChild(title);
 
-		const youtubeButton = document.createElement("button");
-		youtubeButton.className = "workout-overlay-button";
-		youtubeButton.type = "button";
-		youtubeButton.textContent = "Open YouTube";
-		youtubeButton.addEventListener("click", () => this.sendSocketNotification("OPEN_PUBLIC_YOUTUBE"));
+		if (showYouTubeButton) {
+			const youtubeButton = document.createElement("button");
+			youtubeButton.className = "workout-overlay-button";
+			youtubeButton.type = "button";
+			youtubeButton.textContent = "Open YouTube";
+			youtubeButton.addEventListener("click", () => {
+				if (!this.openPublicYouTube({ action: "home" })) this.sendSocketNotification("OPEN_PUBLIC_YOUTUBE");
+			});
+			toolbar.appendChild(youtubeButton);
+		}
 
 		const closeButton = document.createElement("button");
 		closeButton.className = "workout-overlay-button";
 		closeButton.type = "button";
 		closeButton.textContent = "Close";
 		closeButton.addEventListener("click", () => this.closeOverlay());
-		toolbar.append(title, youtubeButton, closeButton);
+		toolbar.appendChild(closeButton);
 
 		const player = document.createElement("div");
 		player.className = "workout-overlay-player";
@@ -184,15 +223,19 @@ Module.register("workout", {
 		});
 	},
 
-	controlPlayback (control) {
-		if (!this.playback) return;
-		if (this.playback.ready) control(this.playback.player);
-		else this.playback.pending.push(control);
+	controlPlayback (control, publicAction) {
+		if (this.publicYouTube) {
+			window.mmWorkoutYouTube.control(publicAction);
+		} else if (this.playback?.ready) {
+			control(this.playback.player);
+		} else {
+			this.playback?.pending.push(control);
+		}
 	},
 
 	startVideo () {
 		if (this.overlay?.isConnected && !this.searchResults) {
-			this.controlPlayback((player) => player.playVideo());
+			this.controlPlayback((player) => player.playVideo(), "play");
 		} else {
 			this.openOverlay();
 		}
@@ -204,7 +247,7 @@ Module.register("workout", {
 			if (!Number.isFinite(volume)) return;
 			player.setVolume(Math.min(100, Math.max(0, volume + amount)));
 			if (amount > 0 && player.isMuted()) player.unMute();
-		});
+		}, amount > 0 ? "volume-up" : "volume-down");
 	},
 
 	seekBy (seconds) {
@@ -214,7 +257,7 @@ Module.register("workout", {
 			if (!Number.isFinite(current)) return;
 			const position = Math.max(0, current + seconds);
 			player.seekTo(duration > 0 ? Math.min(duration, position) : position, true);
-		});
+		}, seconds > 0 ? "advance" : "rewind");
 	},
 
 	playSavedWorkout (name) {
@@ -252,8 +295,15 @@ Module.register("workout", {
 		if (result) this.openOverlay(`https://www.youtube.com/watch?v=${encodeURIComponent(result.id)}`, true);
 	},
 
-	closeOverlay () {
+	closeOverlay (closePublicYouTube = true) {
 		if (!this.overlay) return;
+		if (this.publicYouTube) {
+			const { observer, resize } = this.publicYouTube;
+			this.publicYouTube = null;
+			observer?.disconnect();
+			window.removeEventListener("resize", resize);
+			if (closePublicYouTube) window.mmWorkoutYouTube.close();
+		}
 
 		if (document.fullscreenElement && this.overlay.contains(document.fullscreenElement)) {
 			document.exitFullscreen().catch(() => {});
@@ -277,13 +327,17 @@ Module.register("workout", {
 			case "START_VIDEO": this.startVideo(); break;
 			case "STOP_WORKOUT":
 			case "CALENDAR_PANEL_OPEN": this.closeOverlay(); break;
-			case "PAUSE_WORKOUT": this.controlPlayback((player) => player.pauseVideo()); break;
-			case "RESUME_WORKOUT": this.controlPlayback((player) => player.playVideo()); break;
+			case "PAUSE_WORKOUT": this.controlPlayback((player) => player.pauseVideo(), "pause"); break;
+			case "RESUME_WORKOUT": this.controlPlayback((player) => player.playVideo(), "play"); break;
 			case "WORKOUT_VOLUME_UP": this.changeVolume(10); break;
 			case "WORKOUT_VOLUME_DOWN": this.changeVolume(-10); break;
 			case "REWIND_WORKOUT": this.seekBy(-30); break;
 			case "ADVANCE_WORKOUT": this.seekBy(30); break;
 			case "PLAY_SAVED_WORKOUT": this.playSavedWorkout(payload); break;
+			case "OPEN_YOUTUBE_PANEL": this.openPublicYouTube(payload); break;
+			case "CLOSE_YOUTUBE_PANEL":
+				if (this.publicYouTube) this.closeOverlay();
+				break;
 			case "YOUTUBE_RESULTS": this.showSearchResults(payload); break;
 			case "PLAY_YOUTUBE_RESULT": this.playSearchResult(payload); break;
 			case "CLOSE_YOUTUBE_RESULTS":

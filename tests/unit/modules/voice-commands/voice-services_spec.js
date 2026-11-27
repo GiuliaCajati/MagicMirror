@@ -27,13 +27,16 @@ function setupHelper (runtime = process, dependencies = {}) {
 		close: vi.fn().mockResolvedValue(undefined),
 		play: vi.fn().mockResolvedValue(undefined),
 		searchCurrent: vi.fn().mockResolvedValue(undefined),
+		searchGoogleIfActive: vi.fn().mockResolvedValue(false),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
+	const youtubePanel = { available: false, opened: false };
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
 	const speakReply = vi.fn().mockResolvedValue(undefined);
 	const imports = {
 		node_helper: { create: (definition) => definition },
 		"../workout/youtube-browser.js": { publicYouTube },
+		"../workout/youtube-panel.js": { youtubePanel },
 		"./assistant-settings.js": { readAssistantSettings },
 		"./assistant-service.js": { ...realRequire("./assistant-service.js"), speakReply },
 		...dependencies
@@ -42,6 +45,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const helper = module.exports;
 	helper.sendSocketNotification = vi.fn();
 	helper.publicYouTube = publicYouTube;
+	helper.youtubePanel = youtubePanel;
 	helper.readAssistantSettings = readAssistantSettings;
 	helper.speakReply = speakReply;
 	vi.stubEnv("MM_OLLAMA_URL", "http://dylan-pc.local:11434");
@@ -144,6 +148,49 @@ describe("voice command services", () => {
 		});
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(recognizer.stdin.write).not.toHaveBeenCalled();
+	});
+
+	it("opens and searches YouTube in the desktop workout panel without Chromium or Ollama", async () => {
+		const helper = setupHelper();
+		helper.youtubePanel.available = true;
+		const fetchMock = vi.fn().mockRejectedValue(new TypeError("Connection refused"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await helper.handleUtterance({ dictation: "play" });
+		await helper.handleUtterance({ dictation: "open youtube" });
+		await helper.handleUtterance({ dictation: "search youtube for 20-minute Pilates & stretching" });
+		await helper.handleUtterance({ dictation: "close youtube" });
+
+		const notifications = helper.sendSocketNotification.mock.calls.map(([, command]) => command);
+		expect(notifications).toEqual([
+			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "play", query: undefined } },
+			"CLOSE_YOUTUBE_RESULTS",
+			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "home", query: undefined } },
+			"CLOSE_YOUTUBE_RESULTS",
+			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "search", query: "20-minute Pilates & stretching" } },
+			"CLOSE_YOUTUBE_RESULTS",
+			"CLOSE_YOUTUBE_PANEL"
+		]);
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.play).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("routes a short search to the bottom YouTube pane unless the managed Google tab is active", async () => {
+		const helper = setupHelper();
+		helper.youtubePanel.available = true;
+		helper.publicYouTube.searchGoogleIfActive.mockResolvedValueOnce(true);
+		await helper.handleUtterance({ dictation: "search for New York pizza" });
+		expect(helper.publicYouTube.searchGoogleIfActive).toHaveBeenCalledExactlyOnceWith("New York pizza");
+		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+
+		helper.youtubePanel.opened = true;
+		await helper.handleUtterance({ dictation: "search for chair yoga" });
+		expect(helper.publicYouTube.searchGoogleIfActive).toHaveBeenCalledTimes(1);
+		expect(helper.sendSocketNotification).toHaveBeenCalledExactlyOnceWith("VOICE_COMMAND", {
+			action: "OPEN_YOUTUBE_PANEL",
+			value: { action: "search", query: "chair yoga" }
+		});
 	});
 
 	it("restores the microphone and keeps the answer visible if local speech fails", async () => {

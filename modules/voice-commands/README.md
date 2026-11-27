@@ -43,25 +43,25 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Open Google                                          | Opens Google in the mirror's browser                                                       |
 | Google the weather tomorrow / look up New York pizza | Searches Google                                                                            |
 | Open ChatGPT                                         | Opens ChatGPT in the mirror's browser                                                      |
-| Open YouTube / close YouTube                         | Opens or closes the mirror's public YouTube window in Chromium                             |
-| Play                                                 | Resumes a video in the mirror's YouTube tab or opens YouTube                               |
-| Play beginner Pilates on YouTube                     | Opens YouTube results for the requested title, starting the browser if needed              |
+| Open YouTube / close YouTube                         | Opens or closes public YouTube in the bottom workout section                               |
+| Play                                                 | Resumes a video in the bottom section or opens YouTube there                               |
+| Play beginner Pilates on YouTube                     | Shows YouTube results for the requested title in the bottom section                        |
 | Search for beginner Pilates                          | Searches Google when Google is active and YouTube otherwise                                |
-| Back to the mirror                                   | Closes the mirror's browser                                                                |
-| Search YouTube for 20-minute beginner Pilates        | Opens the browser results for the full dictated request                                    |
+| Back to the mirror                                   | Closes public YouTube and the mirror's browser                                             |
+| Search YouTube for 20-minute beginner Pilates        | Shows YouTube results for the full dictated request in the bottom section                  |
 | Show YouTube results for beginner Pilates            | Shows numbered titles on the mirror when a YouTube API key is configured                   |
 | Play the first one / play number two                 | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
 | Phone a friend                                       | Listens for one question and then reads and displays a short Ollama answer                 |
 | Restart / restart the mirror                         | Restarts MagicMirror when launched through Electron or PM2                                 |
 | Reboot                                               | Restarts the entire Pi                                                                     |
 
-Voice playback controls apply to the mirror's embedded YouTube workout player. Videos you open from the YouTube website in the desktop browser use that browser's controls.
+The bottom workout section holds saved workouts, public YouTube pages, and videos you open from YouTube search. The workout panel's **Open YouTube** button and voice command use the same signed-out session in the MagicMirror desktop app. Pause, resume, seek, and volume adjust the video in that section.
 
-The workout panel's **Open YouTube** button uses the same window as the voice command. The Pi must have `chromium` or `chromium-browser` installed. YouTube, Google, and ChatGPT share an incognito window with its own data directory at `~/.config/magicmirror-public-youtube`. ChatGPT sign-in depends on your region and network. **Phone a friend** uses the mirror's local Ollama setup. [ChatGPT sign-in help](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page)
+Google and ChatGPT use the dedicated Chromium window. When MagicMirror runs in server-only mode, public YouTube also uses that window. The window needs `chromium` or `chromium-browser` and uses an incognito session with its own data directory at `~/.config/magicmirror-public-youtube`. ChatGPT sign-in depends on your region and network. **Phone a friend** uses the mirror's local Ollama setup. [ChatGPT sign-in help](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page)
 
 Say **“Hey Magic, search for”** and then say the topic on its own within seven seconds. You can also say the whole request together. The short phrase searches Google when its tab is active and opens YouTube results otherwise. Say **“Google”** followed by a topic to choose Google directly. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay if you are upgrading an older installation.
 
-After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. If Chromium is in front, the public YouTube tab shows the listening status. The submitted search appears in YouTube’s own search box.
+After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. The submitted search appears in YouTube’s own search box.
 
 Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
 
@@ -86,7 +86,7 @@ Turn the provider off at any time with `node --run assistant:setup -- --disable`
 
 ### Optional numbered YouTube results
 
-Opening YouTube, searching in the Pi's browser, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens the browser results page.
+Opening YouTube, searching, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens YouTube’s results page.
 
 Keep optional settings outside the checkout. Create a private environment file as the mirror user.
 

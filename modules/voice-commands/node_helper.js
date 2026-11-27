@@ -11,6 +11,7 @@ const { askOllama, searchYouTube } = require("./voice-services.js");
 const { readAssistantSettings } = require("./assistant-settings.js");
 const { askAssistant, speakReply } = require("./assistant-service.js");
 const { publicYouTube: publicBrowser } = require("../workout/youtube-browser.js");
+const { youtubePanel } = require("../workout/youtube-panel.js");
 
 const dataDir = join(__dirname, ".voice-data");
 const python = join(dataDir, ".venv", "bin", "python");
@@ -126,19 +127,26 @@ module.exports = NodeHelper.create({
 			case "CLOSE_BROWSER":
 			case "CLOSE_YOUTUBE":
 				this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
+				if (youtubePanel.available) {
+					this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_PANEL");
+					if (action === "CLOSE_YOUTUBE") return;
+				}
 				return publicBrowser.close();
 			case "OPEN_GOOGLE":
-				return publicBrowser.openGoogle();
 			case "SEARCH_GOOGLE":
-				return publicBrowser.openGoogle(command.value);
+				if (youtubePanel.opened) this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_PANEL");
+				return action === "OPEN_GOOGLE" ? publicBrowser.openGoogle() : publicBrowser.openGoogle(command.value);
 			case "OPEN_CHATGPT":
+				if (youtubePanel.opened) this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_PANEL");
 				return publicBrowser.openChatGPT();
 			case "SEARCH_CURRENT_SITE":
-				return publicBrowser.searchCurrent(command.value);
+				if (!youtubePanel.available) return publicBrowser.searchCurrent(command.value);
+				if (!youtubePanel.opened && await publicBrowser.searchGoogleIfActive(command.value)) return;
+				return this.openYouTubePanel("search", command.value, signal);
 			case "PLAY_MEDIA":
-				return publicBrowser.play();
+				return youtubePanel.available ? this.openYouTubePanel("play", undefined, signal) : publicBrowser.play();
 			case "PLAY_YOUTUBE":
-				return publicBrowser.open(command.value);
+				return this.openYouTube(command.value, signal);
 		}
 		if (action === "OPEN_YOUTUBE" || action === "SEARCH_YOUTUBE" || action === "SHOW_YOUTUBE_RESULTS") {
 			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
@@ -153,10 +161,22 @@ module.exports = NodeHelper.create({
 					return;
 				}
 			}
-			await publicBrowser.open(query);
+			await this.openYouTube(query, signal);
 			return;
 		}
 		this.sendSocketNotification("VOICE_COMMAND", command);
+	},
+
+	openYouTube (query, signal) {
+		if (!youtubePanel.available) return publicBrowser.open(query);
+		return this.openYouTubePanel(query ? "search" : "home", query, signal);
+	},
+
+	async openYouTubePanel (action, query, signal) {
+		if (signal.aborted) return;
+		await publicBrowser.close();
+		if (signal.aborted) return;
+		this.sendSocketNotification("VOICE_COMMAND", { action: "OPEN_YOUTUBE_PANEL", value: { action, query } });
 	},
 
 	async beginAssistant () {
