@@ -53,6 +53,7 @@ const localPhrases = new Map([
 	["SCROLL_DOWN", ["scroll down", "go down", "scroll", "page down", "scroll a little", "scroll down a little", "scroll down a bit", "scroll down a little bit"]],
 	["SCROLL_UP", ["scroll up", "go up", "page up", "scroll up a little", "scroll up a bit", "scroll up a little bit"]],
 	["BACK_TO_RESULTS", ["back to results", "back to the results", "go back to results", "show the results", "back to search results"]],
+	["SKIP_YOUTUBE_AD", ["skip ad", "skip the ad", "skip this ad", "skip that ad", "skip the commercial", "skip add", "skid ad", "skid add"]],
 	["SEARCH_LAST_YOUTUBE", ["search that on youtube", "search that on you tube", "search this on youtube", "try that on youtube", "try that on you tube"]],
 	["SEARCH_LAST_GOOGLE", ["search that on google", "search this on google", "try that on google", "look that up on google", "google that"]],
 	["WORKOUT_MUTE", ["mute", "mute it", "mute the video", "mute the sound"]],
@@ -155,7 +156,7 @@ const followupPhrases = [
 	...scrollActions.flatMap((action) => localPhrases.get(action)),
 	...Object.keys(volumeActions).flatMap((action) => fixedPhrases.get(action) ?? localPhrases.get(action) ?? []),
 	...["PAUSE_WORKOUT", "RESUME_WORKOUT"].flatMap((action) => fixedPhrases.get(action)),
-	...["BACK_TO_RESULTS", "CANCEL", "REPEAT", "TRY_AGAIN", "MORE_HELP", "SPEAKER_VOLUME_UP", "SPEAKER_VOLUME_DOWN"].flatMap((action) => localPhrases.get(action)),
+	...["BACK_TO_RESULTS", "SKIP_YOUTUBE_AD", "CANCEL", "REPEAT", "TRY_AGAIN", "MORE_HELP", "SPEAKER_VOLUME_UP", "SPEAKER_VOLUME_DOWN"].flatMap((action) => localPhrases.get(action)),
 	"type", "search", "search for", "yes", "no"
 ];
 const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
@@ -285,7 +286,7 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
 		if (phrases.includes(phrase)
-			|| ((scrollActions.includes(action) || action === "PAUSE_WORKOUT" || action === "RESUME_WORKOUT") && phrases.includes(mediaPhrase))
+			|| ((scrollActions.includes(action) || ["PAUSE_WORKOUT", "RESUME_WORKOUT", "SKIP_YOUTUBE_AD"].includes(action)) && phrases.includes(mediaPhrase))
 			|| (Object.hasOwn(volumeActions, action) && phrases.includes(simpleVolume))) return action;
 	}
 	const volume = volumeCommand(mediaPhrase);

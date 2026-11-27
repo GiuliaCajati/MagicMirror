@@ -47,6 +47,8 @@ Say **Open Google**, then **Type YouTube** and **Search**. To replace the text b
 
 Say **Open YouTube** and answer **What should I search for?** with a title or topic. The desktop app opens YouTube in the bottom workout panel and numbers the videos you can see. Say **Scroll down**, **Scroll up**, **Play one on YouTube**, **Play number two**, or a distinctive part of a visible title. After scrolling, use the numbers now on screen. In playback, say **Pause**, **Resume**, **Back to results**, or **Close YouTube**. **Back to mirror** closes the managed browser and mirror panels. A server-only installation uses the dedicated Chromium window.
 
+During a YouTube ad, say **Hey Magic, skip ad**. If the mirror is already listening, say **Skip ad**. The mirror waits briefly for YouTube’s Skip button and uses it when it becomes available. [YouTube ad formats](https://support.google.com/youtube/answer/2467968)
+
 Say **Volume up**, **Make it quieter**, **Set the volume to fifty percent**, **Mute**, or **Unmute** for the active YouTube video or saved workout. The mirror reads back the verified player volume. Say **Speaker volume up** or **Speaker volume down** to adjust the Pi’s default audio output by five percentage points. [WirePlumber output controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
 The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.

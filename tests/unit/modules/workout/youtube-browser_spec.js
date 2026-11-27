@@ -80,6 +80,35 @@ function makePage (url, html) {
 }
 
 describe("public mirror Chromium launcher", () => {
+	it("does not claim a skip when YouTube's visible button leaves the same ad playing", async () => {
+		const watchPage = "https://www.youtube.com/watch?v=video";
+		const requests = [];
+		const window = makePage(watchPage, `
+			<div id="movie_player" class="ad-showing">
+				<video class="html5-main-video"></video>
+				<button class="ytp-skip-ad-button">Skip</button>
+			</div>
+		`);
+		const button = window.document.querySelector("button");
+		const clicked = vi.spyOn(button, "click");
+		button.getBoundingClientRect = () => ({ left: 20, right: 150, top: 30, bottom: 65 });
+		window.document.elementFromPoint = () => button;
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(watchPage, requests, (expression) => window.eval(expression)), home, env
+		});
+		try {
+			await browser.open();
+			expect(await browser.skipAd()).toBe("unavailable");
+			expect(clicked).toHaveBeenCalledOnce();
+			expect(requests).toContainEqual(expect.objectContaining({ method: "Runtime.evaluate", params: expect.objectContaining({ userGesture: true }) }));
+			expect(await browser.skipAd(AbortSignal.abort())).toBe("unavailable");
+			expect(clicked).toHaveBeenCalledOnce();
+		} finally {
+			await browser.close();
+			window.close();
+		}
+	});
+
 	it("relabels visible results after scrolling and plays the new second video in the managed tab", async () => {
 		const requests = [];
 		const window = makePage(resultsPage, Array.from({ length: 4 }, (_, index) => `

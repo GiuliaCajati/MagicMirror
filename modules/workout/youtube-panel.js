@@ -1,6 +1,6 @@
 "use strict";
 
-const { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 const { youtubePage } = require("./youtube-browser.js");
 const { focusDictationFieldScript } = require("./browser-dictation.js");
 
@@ -179,6 +179,14 @@ class YouTubePanel {
 			(requestedAction = action) => this.evaluate(view, controlVideo, [requestedAction, expectedId ?? null, value ?? null],
 				["play", "volume-up", "volume-set", "unmute"].includes(requestedAction)),
 			action, signal, () => Boolean(view && view === this.view)
+		);
+	}
+
+	skipAd (signal) {
+		const view = this.view;
+		return waitForYouTubeAdSkip(
+			(videoId, click) => this.evaluate(view, inspectYouTubeAd, [videoId ?? null, click], click),
+			signal, () => Boolean(view && view === this.view)
 		);
 	}
 

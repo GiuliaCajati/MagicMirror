@@ -146,6 +146,48 @@ describe("public YouTube workout panel", () => {
 		expect(video.volume).toBe(1);
 	});
 
+	it("waits for the enabled YouTube Skip button and verifies a transition to the next ad", async () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		const { window } = new JSDOM(`
+			<button aria-label="Skip ad">Skip</button>
+			<div id="movie_player" class="ad-showing">
+				<video class="html5-main-video"></video>
+				<button class="ytp-ad-skip-button-modern" disabled>Skip</button>
+			</div>
+		`, { url: watchPage, runScripts: "outside-only" });
+		try {
+			const { document } = window;
+			const player = document.getElementById("movie_player");
+			const button = player.querySelector("button");
+			const video = player.querySelector("video");
+			const outsideClick = vi.spyOn(document.body.firstElementChild, "click");
+			const skip = vi.spyOn(button, "click");
+			button.getBoundingClientRect = () => ({ left: 20, right: 150, top: 30, bottom: 65 });
+			document.elementFromPoint = () => button;
+			video.currentTime = 5.5;
+			button.addEventListener("click", () => { video.currentTime = 0; });
+			webContents.getURL.mockReturnValue(watchPage);
+			webContents.executeJavaScript.mockImplementation((expression) => {
+				const state = window.eval(expression);
+				if (webContents.executeJavaScript.mock.calls.length === 1) button.disabled = false;
+				return Promise.resolve(state);
+			});
+
+			expect(await panel.skipAd()).toBe("skipped");
+			expect(skip).toHaveBeenCalledOnce();
+			expect(outsideClick).not.toHaveBeenCalled();
+			expect(player.classList.contains("ad-showing")).toBe(true);
+			player.classList.remove("ad-showing");
+			expect(await panel.skipAd()).toBe("no-ad");
+			expect(skip).toHaveBeenCalledOnce();
+		} finally {
+			panel.close();
+			window.close();
+		}
+	});
+
 	it("uses the complete dictated phrase only as the encoded YouTube search query", () => {
 		const { panel, WebContentsView } = makePanel();
 		panel.open({ action: "search", query: "  Pilates & mobility #2 / https://example.test  " }, bounds);

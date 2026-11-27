@@ -70,6 +70,67 @@ function controlVideo (action, expectedId, value) {
 	};
 }
 
+function inspectYouTubeAd (expectedId, click) {
+	if (location.origin !== "https://www.youtube.com") return null;
+	const shortId = location.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
+	const id = location.pathname === "/watch" ? new URL(location.href).searchParams.get("v") : shortId;
+	if (!id || (expectedId && id !== expectedId)) return null;
+	const video = (shortId && document.querySelector("ytd-reel-video-renderer[is-active] video.html5-main-video"))
+		|| document.querySelector("video.html5-main-video");
+	const player = video?.closest("#movie_player, .html5-video-player");
+	if (!player) return null;
+	if (!player.matches(".ad-showing, .ad-interrupting")) return { id, active: false };
+
+	const state = { id, active: true, source: video.currentSrc, time: video.currentTime, adId: player.getVideoData?.()?.video_id };
+	if (!click) return state;
+
+	const skipButtons = 'button.ytp-skip-ad-button, button.ytp-ad-skip-button, button.ytp-ad-skip-button-modern, button[aria-label="Skip ad" i], button[aria-label="Skip ads" i]';
+	for (const button of player.querySelectorAll(skipButtons)) {
+		if (button.matches(":disabled") || button.closest('[aria-disabled="true"], [aria-hidden="true"], [hidden], [inert]')) continue;
+		if (button.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+		const { visibility, opacity, pointerEvents } = getComputedStyle(button);
+		if (visibility !== "visible" || opacity === "0" || pointerEvents === "none") continue;
+		const rect = button.getBoundingClientRect();
+		const left = Math.max(0, rect.left);
+		const right = Math.min(innerWidth, rect.right);
+		const top = Math.max(0, rect.top);
+		const bottom = Math.min(innerHeight, rect.bottom);
+		if (left >= right || top >= bottom || !button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) continue;
+		button.click();
+		return { ...state, clicked: true };
+	}
+	return state;
+}
+
+async function waitForYouTubeAdSkip (inspect, signal, stillOpen) {
+	let videoId;
+	let clicked;
+	let deadline = Date.now() + 6000;
+	try {
+		while (!signal?.aborted && stillOpen() && Date.now() < deadline) {
+			const state = await inspect(videoId, !clicked);
+			if (signal?.aborted || !stillOpen() || !state) return "unavailable";
+			videoId = state.id;
+			if (!state.active) return clicked ? "skipped" : "no-ad";
+			if (clicked) {
+				// A new ad can begin immediately after the current one was skipped.
+				if ((state.source && clicked.source && state.source !== clicked.source)
+					|| (state.adId && clicked.adId && state.adId !== clicked.adId)
+					|| state.time < clicked.time - 0.5) return "skipped";
+			} else if (state.clicked) {
+				clicked = state;
+				deadline = Date.now() + 2000;
+			}
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) break;
+			await delay(Math.min(200, remaining), undefined, { signal });
+		}
+	} catch {
+		return "unavailable";
+	}
+	return signal?.aborted || !stillOpen() || !videoId || clicked ? "unavailable" : "not-skippable";
+}
+
 function visibleResults (action, value) {
 	if (location.origin !== "https://www.youtube.com" || location.pathname !== "/results" || !document.body) return null;
 
@@ -244,4 +305,4 @@ async function verifyYouTubePlayback (read, action, signal, stillOpen) {
 	return false;
 }
 
-module.exports = { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen };
+module.exports = { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen };

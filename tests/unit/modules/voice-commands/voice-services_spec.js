@@ -32,6 +32,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
+		skipAd: vi.fn().mockResolvedValue("skipped"),
 		submitSearchField: vi.fn().mockResolvedValue(null),
 		scrollGoogle: vi.fn().mockResolvedValue(true),
 		setTimer: vi.fn(),
@@ -46,6 +47,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
+		skipAd: vi.fn().mockResolvedValue("skipped"),
 		submitSearchField: vi.fn().mockResolvedValue(null)
 	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
@@ -216,9 +218,40 @@ describe("voice command services", () => {
 		await say("pause it", true);
 		expect(helper.youtubePanel.controlYouTube).toHaveBeenLastCalledWith("pause", undefined, expect.any(AbortSignal), undefined);
 		expect(helper.speakReply).toHaveBeenLastCalledWith("Paused.", expect.any(AbortSignal));
+		await say("skid add", true);
+		expect(helper.youtubePanel.skipAd).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Ad skipped.", expect.any(AbortSignal));
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 		expect(helper.publicYouTube.results).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["no-ad", "There’s no ad playing."],
+		["not-skippable", "YouTube hasn’t offered a Skip button for this ad."],
+		["unavailable", "I couldn’t verify that the ad was skipped."]
+	])("reports the %s result from the managed YouTube video", async (result, message) => {
+		const helper = setupHelper();
+		helper.publicYouTube.screen.mockResolvedValue("youtube-video");
+		helper.publicYouTube.skipAd.mockResolvedValue(result);
+		await helper.handleRecognition({ dictation: "skip the ad" });
+		expect(helper.publicYouTube.skipAd).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+		expect(helper.dialogue.prompt).toBe(message);
+	});
+
+	it("offers a video selection when asked to skip an ad from YouTube results", async () => {
+		const helper = setupHelper();
+		helper.publicYouTube.screen.mockResolvedValue("youtube-results");
+		await helper.handleRecognition({ dictation: "skip ad" });
+		expect(helper.publicYouTube.skipAd).not.toHaveBeenCalled();
+		expect(helper.dialogue.prompt).toBe("Choose a video first.");
+	});
+
+	it("includes skip ad in YouTube playback help", async () => {
+		const helper = setupHelper();
+		helper.publicYouTube.screen.mockResolvedValue("youtube-video");
+		await helper.handleRecognition({ dictation: "help" });
+		expect(helper.dialogue.prompt).toContain("skip ad");
 	});
 
 	it("types YouTube in Google, submits the displayed field, and accepts a one-sentence search", async () => {

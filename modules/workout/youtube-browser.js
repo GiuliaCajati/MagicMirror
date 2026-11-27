@@ -5,7 +5,7 @@ const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { focusDictationFieldScript, readGoogleSearchFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
-const { controlVideo, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const GOOGLE_SEARCH_ORIGINS = new Set(["https://www.google.com", "https://google.com"]);
@@ -535,6 +535,13 @@ class YouTubeBrowser {
 			(requestedAction = action) => session.evaluate(session.targetId, controlVideo, [requestedAction, expectedId ?? null, value ?? null], ["play", "volume-up", "volume-set", "unmute"].includes(requestedAction)),
 			action, signal, () => !session.closed
 		));
+	}
+
+	async skipAd (signal) {
+		return await this.withCurrent((session) => waitForYouTubeAdSkip(
+			(videoId, click) => session.evaluate(session.targetId, inspectYouTubeAd, [videoId ?? null, click], click),
+			signal, () => !session.closed
+		)).catch(() => "unavailable") ?? "unavailable";
 	}
 
 	play () {

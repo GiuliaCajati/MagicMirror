@@ -40,7 +40,7 @@ const screenHelp = {
 	chatgpt: ["TYPE_TEXT", "CLOSE_BROWSER"],
 	youtube: ["SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
 	"youtube-results": ["PLAY_YOUTUBE_RESULT", "SCROLL_DOWN", "SCROLL_UP", "SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
-	"youtube-video": ["WORKOUT_VOLUME_UP", "PAUSE_WORKOUT", "BACK_TO_RESULTS", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
+	"youtube-video": ["WORKOUT_VOLUME_UP", "PAUSE_WORKOUT", "SKIP_YOUTUBE_AD", "BACK_TO_RESULTS", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
 };
 
 function correctedText (text) {
@@ -260,6 +260,7 @@ module.exports = NodeHelper.create({
 				if (await this.youtubeTarget().screen() === "youtube-results") return this.selectYouTube(value, signal);
 				return this.searchYouTube(value, signal);
 			case "SEARCH_YOUTUBE": return this.searchYouTube(value, signal);
+			case "SKIP_YOUTUBE_AD": return this.skipYouTubeAd(signal);
 			case "SHOW_YOUTUBE_RESULTS": {
 				const results = await searchYouTube(value, process.env.MM_YOUTUBE_API_KEY, signal);
 				if (signal.aborted) return;
@@ -580,6 +581,21 @@ module.exports = NodeHelper.create({
 		}
 		if (typeof choice === "number") return this.listenForResult(signal, `Number ${choice} isn’t visible. Say a number you see or scroll down.`);
 		return this.listenForResult(signal, "I couldn’t find that on screen. Say a number or scroll down.");
+	},
+
+	async skipYouTubeAd (signal) {
+		const target = this.youtubeTarget();
+		const screen = await target.screen();
+		if (signal.aborted) return;
+		if (screen === "youtube-results") return this.listenForResult(signal, "Choose a video first.");
+		if (screen !== "youtube-video") return this.listenForCommands("Play a video in the YouTube panel first.", signal);
+		const result = await target.skipAd(signal);
+		const message = new Map([
+			["skipped", "Ad skipped."],
+			["no-ad", "There’s no ad playing."],
+			["not-skippable", "YouTube hasn’t offered a Skip button for this ad."]
+		]).get(result);
+		return this.listenForCommands(message ?? "I couldn’t verify that the ad was skipped.", signal);
 	},
 
 	speakWeather (action, tomorrow, signal) {
