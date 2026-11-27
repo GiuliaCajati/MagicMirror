@@ -62,6 +62,10 @@ Temporary Items
 !/modules/workout/**
 !/modules/calendar-panel/
 !/modules/calendar-panel/**
+!/modules/voice-commands/
+!/modules/voice-commands/**
+/modules/voice-commands/.voice-data/
+/modules/voice-commands/__pycache__/
 
 # Ignore users config file but keep the samples.
 config

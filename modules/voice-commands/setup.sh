@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+module_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+data_dir="$module_dir/.voice-data"
+model_name=vosk-model-small-en-us-0.15
+
+for tool in python3 curl unzip parec; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		echo "Missing $tool. Install python3-venv, curl, unzip, and pulseaudio-utils on the Pi." >&2
+		exit 1
+	fi
+done
+
+mkdir -p "$data_dir"
+python3 -m venv "$data_dir/.venv"
+"$data_dir/.venv/bin/python" -m pip install --disable-pip-version-check 'vosk==0.3.45'
+
+if [ ! -f "$data_dir/model/am/final.mdl" ]; then
+	download_dir=$(mktemp -d "$data_dir/download.XXXXXX")
+	trap 'rm -rf -- "$download_dir"' EXIT
+	curl --fail --location --retry 2 --connect-timeout 15 \
+		"https://alphacephei.com/vosk/models/$model_name.zip" -o "$download_dir/model.zip"
+	unzip -q "$download_dir/model.zip" -d "$download_dir"
+	mv -T -- "$download_dir/$model_name" "$data_dir/model"
+fi
+
+echo "Voice commands are installed. Restart MagicMirror as the desktop user."
