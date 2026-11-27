@@ -12,7 +12,7 @@ async function main () {
 main().catch((error) => {
 	console.error(`Calendar check failed. ${error.message}`.trim());
 	if ([403, 404].includes(error.status)) {
-		console.error("Enable the Google Calendar API in the service account’s project and share the selected calendar with its email using Make changes to events.");
+		console.error("Check the selected calendar’s ID and write access and verify that the Google Calendar API is enabled in the OAuth client’s project.");
 	}
 	process.exitCode = 1;
 });

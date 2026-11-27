@@ -49,6 +49,7 @@
 	"sideEffects": true,
 	"scripts": {
 		"assistant:setup": "node modules/voice-commands/assistant-setup.js",
+		"calendar:authorize": "node modules/calendar-panel/authorize-google-calendar.js",
 		"calendar:check": "node modules/calendar-panel/check-google-calendar.js",
 		"config:check": "node js/check_config.js",
 		"install-mm": "npm install --no-audit --no-fund --no-update-notifier --only=prod --omit=dev",

@@ -4,11 +4,17 @@ const { homedir } = require("node:os");
 const { join } = require("node:path");
 const moment = require("moment-timezone");
 const { dayKey, eventsForDay, startOfDay } = require("./calendar-utils.js");
+const { getGoogleCalendarAccessToken, googleCalendarOAuthConfigured, googleCalendarOAuthSelected, loadGoogleCalendarSelection } = require("./google-calendar-oauth.js");
 const { choiceNumber, normalizeSpeech, spokenNumber } = require("../voice-commands/command-matcher.js");
 
+const calendarZone = "America/New_York";
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
-const dayPattern = new RegExp(`\\b(?:on )?(today|tomorrow|(?:the )?day after tomorrow|(?:(?:this|next) )?(?:${weekdays.join("|")}))$`, "i");
+const dayWords = `(?:the )?day after tomorrow|today|tomorrow|(?:(?:this|next) )?(?:${weekdays.join("|")})`;
+const dayPattern = new RegExp(`\\b(?:on )?(${dayWords})$`, "i");
+const possessiveDay = new RegExp(`^(${dayWords})(?:['’]s| s|s)\\s+`, "i");
 const affirmations = new Set(["yes", "confirm", "yes please", "go ahead", "that s right", "that is right", "yes that s right"]);
+const writableRoles = ["writer", "owner", "writerWithoutPrivateAccess"];
+const calendarInfo = "/events?maxResults=1&fields=summary,timeZone,accessRole";
 const keyPath = join(homedir(), ".config", "magicmirror", "calendar-service-account.json");
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const scope = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendars.readonly";
@@ -34,6 +40,7 @@ function googleCalendarId (config = global.config, override = process.env.MM_GOO
 }
 
 function calendarEditingConfigured () {
+	if (googleCalendarOAuthSelected()) return googleCalendarOAuthConfigured();
 	return existsSync(keyPath) && Boolean(googleCalendarId());
 }
 
@@ -48,8 +55,8 @@ async function googleRequest (url, options, signal) {
 	return response.status === 204 ? null : response.json();
 }
 
-async function openGoogleCalendar (signal, calendarId = googleCalendarId()) {
-	if (!calendarId || !existsSync(keyPath)) return null;
+async function serviceAccountAccessToken (signal) {
+	if (!existsSync(keyPath)) return null;
 	let key;
 	try {
 		key = JSON.parse(readFileSync(keyPath, "utf8"));
@@ -75,24 +82,42 @@ async function openGoogleCalendar (signal, calendarId = googleCalendarId()) {
 		method: "POST",
 		body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
 	}, signal);
+	return token;
+}
+
+async function openGoogleCalendar (signal, fallbackId = googleCalendarId()) {
+	const oauth = googleCalendarOAuthSelected();
+	const selection = oauth ? loadGoogleCalendarSelection() : null;
+	const calendarId = oauth ? selection?.calendarId : fallbackId;
+	if (!calendarId) return null;
+	const serviceToken = oauth ? null : await serviceAccountAccessToken(signal);
+	if (!oauth && !serviceToken) return null;
 	const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`;
-	const request = (path, activeSignal, options = {}) => googleRequest(base + path, {
-		...options,
-		headers: { Authorization: `Bearer ${token}`, ...options.headers }
-	}, activeSignal);
-	const calendar = await request("", signal);
-	if (!calendar.summary || !moment.tz.zone(calendar.timeZone)) throw new Error("Google did not return a calendar name and time zone");
+	const request = async (path, activeSignal, options = {}) => {
+		const token = serviceToken ?? await getGoogleCalendarAccessToken(activeSignal, selection);
+		return googleRequest(base + path, {
+			...options,
+			headers: { Authorization: `Bearer ${token}`, ...options.headers }
+		}, activeSignal);
+	};
+	const calendar = await request(oauth ? calendarInfo : "", signal);
+	if (!calendar.summary) throw new Error("Google did not return a calendar name");
+	if (oauth && !writableRoles.includes(calendar.accessRole)) throw new Error("Google did not grant write access to the selected calendar");
+	const timeFields = (start, end) => ({
+		start: { dateTime: start.format(), timeZone: calendarZone },
+		end: { dateTime: end.format(), timeZone: calendarZone }
+	});
 	return {
 		name: calendar.summary,
-		zone: calendar.timeZone,
+		zone: calendarZone,
 		async accessRole (activeSignal) {
-			const { accessRole } = await request("/events?maxResults=1&fields=accessRole", activeSignal);
-			return accessRole;
+			return calendar.accessRole ?? (await request(calendarInfo, activeSignal)).accessRole;
 		},
 		async list (day, activeSignal) {
 			const query = new URLSearchParams({
 				singleEvents: "true",
 				orderBy: "startTime",
+				timeZone: calendarZone,
 				timeMin: day.toISOString(),
 				timeMax: day.clone().add(1, "day").toISOString()
 			});
@@ -106,14 +131,15 @@ async function openGoogleCalendar (signal, calendarId = googleCalendarId()) {
 			} while (pageToken);
 			return events;
 		},
-		add: (title, start, activeSignal) => request("/events", activeSignal, {
+		add: (title, start, end, activeSignal) => request("/events", activeSignal, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				summary: title,
-				start: { dateTime: start.format(), timeZone: calendar.timeZone },
-				end: { dateTime: start.clone().add(1, "hour").format(), timeZone: calendar.timeZone }
-			})
+			body: JSON.stringify({ summary: title, ...timeFields(start, end) })
+		}),
+		move: (event, start, end, activeSignal) => request(`/events/${encodeURIComponent(event.id)}`, activeSignal, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json", "If-Match": event.etag },
+			body: JSON.stringify(timeFields(start, end))
 		}),
 		remove: (event, activeSignal) => request(`/events/${encodeURIComponent(event.id)}`, activeSignal, {
 			method: "DELETE",
@@ -123,14 +149,13 @@ async function openGoogleCalendar (signal, calendarId = googleCalendarId()) {
 }
 
 async function checkGoogleCalendar (config) {
-	const calendarId = googleCalendarId(config);
-	if (!calendarId) throw new Error("Could not identify one Google Calendar feed. Set MM_GOOGLE_CALENDAR_ID to the writable calendar’s ID.");
+	const oauth = googleCalendarOAuthSelected();
+	const calendarId = oauth ? null : googleCalendarId(config);
+	if (!oauth && !calendarId) throw new Error("Run node --run calendar:authorize to select a writable Google Calendar.");
 	const calendar = await openGoogleCalendar(undefined, calendarId);
-	if (!calendar) throw new Error("Install the service account JSON key at ~/.config/magicmirror/calendar-service-account.json.");
+	if (!calendar) throw new Error("Run node --run calendar:authorize on the Pi desktop to authorize calendar editing.");
 	const role = await calendar.accessRole();
-	if (!["writer", "owner", "writerWithoutPrivateAccess"].includes(role)) {
-		throw new Error("Share the calendar with the service account using Make changes to events.");
-	}
+	if (!writableRoles.includes(role)) throw new Error("Google did not grant write access to the selected calendar");
 	return { name: calendar.name, role };
 }
 
@@ -179,26 +204,50 @@ function parseTime (value) {
 	return { hour, minute, meridiem: meridiem ?? ((hour > 12 || hour === 0) ? "24h" : null) };
 }
 
+function parseRange (value) {
+	const range = value.match(/^(?:from )?(.+?)\s+(?:to|until|through)\s+(.+)$/i);
+	return range && { time: parseTime(range[1]), endTime: parseTime(range[2]), hasEndTime: true };
+}
+
+function cleanRequest (request) {
+	return request.trim().replace(/[,.!?]+$/, "").replace(/\s+(?:please|instead)$/i, "").trim();
+}
+
 function splitEventRequest (request, zone) {
-	let title = request.trim().replace(/[,.!?]+$/, "").replace(/\s+(?:please|instead)$/i, "").trim();
-	let time;
-	const timeMarkers = [...title.matchAll(/\b(?:at|around) /gi)].reverse();
+	let title = cleanRequest(request);
+	const leadingDate = title.match(possessiveDay);
+	if (leadingDate) title = title.slice(leadingDate[0].length);
+	let timing = {};
+	const timeMarkers = [...title.matchAll(/\b(at|around|from) /gi)].reverse();
 	for (const at of timeMarkers) {
 		const value = title.slice(at.index + at[0].length);
 		const suffix = value.match(dayPattern);
-		time = parseTime(suffix ? value.slice(0, suffix.index).trim() : value);
+		const spokenTime = suffix ? value.slice(0, suffix.index).trim() : value;
+		const range = at[1].toLowerCase() === "from" && parseRange(spokenTime);
+		const time = range ? range.time : parseTime(spokenTime);
 		const before = title.slice(0, at.index).trim();
-		if (time || before.match(dayPattern)) {
+		if (range || time || leadingDate || before.match(dayPattern)) {
+			timing = range || { time, hasEndTime: at[1].toLowerCase() === "from" };
 			title = before + (suffix ? ` ${suffix[0]}` : "");
 			break;
 		}
 	}
 	const match = title.match(dayPattern);
+	const date = leadingDate?.[1] ?? match?.[1];
 	return {
 		title: (match ? title.slice(0, match.index) : title).replace(/^(?:called|named|titled)\s+/i, "").trim(),
-		day: match ? parseDay(match[1], zone) : null,
-		time
+		day: date ? parseDay(date, zone) : null,
+		...timing
 	};
+}
+
+function splitMoveRequest (request, zone) {
+	const text = cleanRequest(request);
+	const parts = text.match(/^(.+)\s+to\s+(.+)$/i);
+	const source = splitEventRequest(parts?.[1] ?? text.replace(/\s+to$/i, ""), zone);
+	if (!parts) return source;
+	const destination = splitEventRequest(parts[2], zone);
+	return { ...source, targetDay: destination.day, targetTime: destination.time ?? parseTime(destination.title) };
 }
 
 function hoursFor ({ hour, meridiem }) {
@@ -207,48 +256,86 @@ function hoursFor ({ hour, meridiem }) {
 	return meridiem ? [meridiem === "a" ? am : am + 12] : [am, am + 12];
 }
 
+function inferRangePeriod (time, anchor, isEnd) {
+	if (time.meridiem || !anchor?.meridiem) return time;
+	const anchorTime = hoursFor(anchor)[0] * 60 + anchor.minute;
+	const [am, pm] = hoursFor(time).map((hour) => {
+		const difference = hour * 60 + time.minute - anchorTime;
+		return ((isEnd ? difference : -difference) + 1440) % 1440;
+	});
+	return { ...time, meridiem: am < pm ? "a" : "p" };
+}
+
+function timeOnDay (day, time, zone) {
+	const hour = hoursFor(time)[0];
+	const result = moment.tz([day.year(), day.month(), day.date(), hour, time.minute], zone);
+	return result.hour() === hour && result.minute() === time.minute ? result : null;
+}
+
+function dateAndTime (time) {
+	return time.format("dddd, MMMM D, [at] h:mm A");
+}
+
+function timeRangeLabel (start, end) {
+	return `${dateAndTime(start)} to ${end.isSame(start, "day") ? end.format("h:mm A") : dateAndTime(end)}`;
+}
+
+function eventTime (value, zone) {
+	return value.dateTime ? moment.tz(value.dateTime, value.timeZone ?? zone).tz(zone) : moment.tz(value.date, zone);
+}
+
 function matchingEvents (events, title, time, zone) {
 	const query = normalizeSpeech(title);
 	return events.filter((event) => {
 		if (!event.id || !event.etag || event.status === "cancelled" || event.recurrence?.length
 			|| !normalizeSpeech(event.summary ?? "").includes(query)) return false;
 		if (!time) return true;
-		const start = moment.tz(event.start?.dateTime, zone);
-		return Boolean(event.start?.dateTime && hoursFor(time).includes(start.hours()) && time.minute === start.minutes());
+		if (!event.start?.dateTime) return false;
+		const start = eventTime(event.start, zone);
+		return hoursFor(time).includes(start.hours()) && time.minute === start.minutes();
 	});
 }
 
 function eventLabel (event, zone) {
-	const start = moment.tz(event.start.dateTime ?? event.start.date, zone);
-	const date = start.format(event.start.dateTime ? "dddd, MMMM D, [at] h:mm A" : "dddd, MMMM D [all day]");
+	const start = eventTime(event.start, zone);
+	const date = event.start.dateTime ? dateAndTime(start) : start.format("dddd, MMMM D [all day]");
 	return `${event.summary}, ${date}`;
 }
 
 async function editEvent (action, value, { ask, reply, commit, refresh }, signal, calendar) {
-	calendar ??= await openGoogleCalendar(signal);
+	const authorize = "Authorize Google Calendar again on the Pi.";
+	try {
+		calendar ??= await openGoogleCalendar(signal);
+	} catch (error) {
+		if (error.code === "CALENDAR_OAUTH_REAUTHORIZE") return reply(authorize, signal);
+		throw error;
+	}
 	if (signal.aborted) return;
-	if (!calendar) return reply("Calendar editing is off. Set up a writable Google calendar first.", signal);
+	if (!calendar) return reply("Calendar editing is off. Authorize Google Calendar on the Pi.", signal);
 	const adding = action === "ADD_EVENT";
-
-	const confirming = adding ? /^(?:yes )?save(?: it| the event)?$/ : /^(?:yes )?(?:remove|delete)(?: it| the event| that one)?$/;
+	const moving = action === "MOVE_EVENT";
+	const [verb, completed, words] = adding ? ["save", "saved", "save"] : moving ? ["move", "moved", "move|reschedule"] : ["remove", "removed", "remove|delete"];
+	const confirming = new RegExp(`^(?:yes )?(?:${words})(?: it| the event| that one)?$`);
 	const confirm = (label, operation, draft, retry, currentSignal, hint = "") => ask(hint ? `${hint} ${label}` : label, async (answer, activeSignal) => {
 		const phrase = normalizeSpeech(answer);
-		if (/^(?:no(?: thank(?:s| you))?|never mind|don t (?:save|remove|delete)(?: it| the event| that one)?)$/.test(phrase)) {
+		if (/^(?:no(?: thank(?:s| you))?|never mind|don t (?:save|remove|delete|move|reschedule)(?: it| the event| that one)?)$/.test(phrase)) {
 			return reply("Cancelled.", activeSignal);
 		}
 		if (!affirmations.has(phrase) && !confirming.test(phrase)) {
-			const revised = correctDraft(answer, draft, activeSignal);
+			const revised = correctDraft(answer, draft, activeSignal, moving);
 			if (revised) return revised;
-			return confirm(label, operation, draft, retry, activeSignal, `Say yes to ${adding ? "save" : "remove"} it, or tell me what to change.`);
+			return confirm(label, operation, draft, retry, activeSignal, `Say yes to ${verb} it, or tell me what to change.`);
 		}
 		if (activeSignal.aborted) return;
 		try {
 			await commit(operation);
-		} catch {
+		} catch (error) {
+			if (error.code === "CALENDAR_OAUTH_REAUTHORIZE") return reply(authorize, activeSignal);
+			if (error.status === 412) return reply("That event changed in Google Calendar. Please ask again.", activeSignal);
 			return reply("I couldn’t confirm the change. Check Google Calendar.", activeSignal);
 		}
 		refresh();
-		return reply(adding ? "Event saved." : "Event removed.", activeSignal, true);
+		return reply(`Event ${completed}.`, activeSignal, true);
 	}, currentSignal, retry);
 
 	const remove = (event, draft, retry, activeSignal) => confirm(
@@ -258,80 +345,137 @@ async function editEvent (action, value, { ask, reply, commit, refresh }, signal
 		retry,
 		activeSignal
 	);
+	const move = (event, draft, retry, activeSignal) => {
+		if (!event.start.dateTime || !event.end?.dateTime) return reply("That event has no start and end time to move.", activeSignal);
+		const { targetDay, targetTime } = draft;
+		const day = targetDay ?? draft.day;
+		const askTime = (nextSignal, question = "What time should it move to?") => ask(question, (answer, responseSignal) => {
+			const update = splitEventRequest(answer, calendar.zone);
+			return move(event, { ...draft, targetDay: update.day ?? targetDay, targetTime: update.time ?? parseTime(update.title) }, retry, responseSignal);
+		}, nextSignal, retry);
+		if (!targetTime) return askTime(activeSignal);
+		if (!targetTime.meridiem) return ask("A.M. or P.M.?", (answer, nextSignal) => {
+			const meridiem = parseMeridiem(answer);
+			if (meridiem) return move(event, { ...draft, targetTime: { ...targetTime, meridiem } }, retry, nextSignal);
+			return correctDraft(answer, draft, nextSignal, true) ?? move(event, draft, retry, nextSignal);
+		}, activeSignal, retry);
+		const start = timeOnDay(day, targetTime, calendar.zone);
+		if (!start) return askTime(activeSignal, "That time is skipped by the clock change. What time should it move to?");
+		const duration = eventTime(event.end, calendar.zone).diff(eventTime(event.start, calendar.zone));
+		if (!(duration > 0)) return reply("I couldn’t read the event’s original duration.", activeSignal);
+		const end = start.clone().add(duration, "milliseconds");
+		return confirm(`Move ${eventLabel(event, calendar.zone)} on ${calendar.name} to ${timeRangeLabel(start, end)}?`,
+			() => calendar.move(event, start, end), draft, retry, activeSignal);
+	};
+	const pick = moving ? move : remove;
+
 	const choose = (events, draft, activeSignal) => {
 		const labels = events.map((event, index) => `${index + 1}, ${eventLabel(event, calendar.zone)}${event.location ? `, ${event.location}` : ""}`);
 		const retry = (nextSignal) => choose(events, draft, nextSignal);
 		return ask(`Which one? ${labels.join(". ")}.`, async (answer, nextSignal) => {
 			const event = events[choiceNumber(answer) - 1];
-			if (event) return remove(event, draft, retry, nextSignal);
+			if (event) return pick(event, draft, retry, nextSignal);
 			const time = parseTime(answer);
 			const period = parseMeridiem(answer);
 			const narrowed = time ? matchingEvents(events, draft.title, time, calendar.zone) : period
-				? events.filter(({ start }) => start?.dateTime && (moment.tz(start.dateTime, calendar.zone).hours() < 12 ? "a" : "p") === period)
+				? events.filter(({ start }) => start?.dateTime && (eventTime(start, calendar.zone).hours() < 12 ? "a" : "p") === period)
 				: [];
-			if (narrowed.length === 1) return remove(narrowed[0], draft, retry, nextSignal);
+			if (narrowed.length === 1) return pick(narrowed[0], draft, retry, nextSignal);
 			if (narrowed.length > 1 && narrowed.length < events.length) return choose(narrowed, draft, nextSignal);
 			return retry(nextSignal);
 		}, activeSignal);
 	};
 
 	const askDetails = async (field, draft, activeSignal, question) => {
-		return ask(question ?? { title: "What is the event called?", day: "What day?", time: "What time?" }[field], (answer, nextSignal) => {
+		const prompts = { title: "What is the event called?", day: moving ? "Which day is the event now?" : "What day?", time: "What time?", endTime: "What time should it end?" };
+		return ask(question ?? prompts[field], (answer, nextSignal) => {
 			const update = splitEventRequest(answer, calendar.zone);
+			const range = adding && (update.hasEndTime ? update : field === "time" && parseRange(answer));
+			const timing = {};
+			if (range) {
+				timing.time = range.time;
+				timing.endTime = range.endTime;
+				timing.hasEndTime = true;
+			} else if (field === "endTime") {
+				timing.endTime = update.time ?? parseTime(answer);
+			} else {
+				timing.time = update.time ?? (field === "time" ? parseTime(answer) : draft.time);
+			}
 			return details({
+				...draft,
+				...timing,
 				title: field === "title" ? update.title : draft.title,
-				day: update.day ?? (field === "day" ? null : draft.day),
-				time: update.time ?? (field === "time" ? parseTime(answer) : draft.time)
+				day: update.day ?? (field === "day" ? null : draft.day)
 			}, nextSignal);
 		}, activeSignal);
 	};
 
-	const correctDraft = (answer, draft, activeSignal) => {
+	const correctDraft = (answer, draft, activeSignal, movingTarget = false) => {
 		const request = answer.replace(/^(?:(?:no|actually|wait)[, ]+)+/i, "").replace(/\s+instead[.!?]*$/i, "").trim();
 		const change = request.match(/^(?:change|correct) (?:the )?(name|title|date|day|time)[.!?]*$/i);
-		if (change) {
+		if (change && !movingTarget) {
 			const field = { name: "title", title: "title", date: "day", day: "day", time: "time" }[change[1].toLowerCase()];
 			return askDetails(field, draft, activeSignal);
 		}
 		const renamed = request.match(/^(?:call it|(?:change (?:the )?)?(?:title|name) to) (.+)$/i);
 		if (renamed) return details({ ...draft, title: renamed[1].trim() }, activeSignal);
 		const updateRequest = request.replace(/^(?:make it|move it to|change (?:the )?(?:day|date|time) to|set it for) /i, "");
-		const { day, time } = splitEventRequest(updateRequest, calendar.zone);
-		const updatedTime = time ?? parseTime(updateRequest);
+		const update = splitEventRequest(updateRequest, calendar.zone);
+		const range = adding && (update.hasEndTime ? update : parseRange(updateRequest));
+		const { day } = update;
+		const updatedTime = range ? range.time : update.time ?? parseTime(update.title);
+		if (movingTarget && (day || updatedTime)) {
+			return details({ ...draft, targetDay: day ?? draft.targetDay, targetTime: updatedTime ?? draft.targetTime }, activeSignal);
+		}
+		if (range && (range.time || range.endTime)) return details({ ...draft, day: day ?? draft.day, time: range.time, endTime: range.endTime, hasEndTime: true }, activeSignal);
 		if (day || updatedTime) return details({ ...draft, day: day ?? draft.day, time: updatedTime ?? draft.time }, activeSignal);
 		return null;
 	};
 
 	const details = async (draft, activeSignal) => {
-		const { title, day, time } = draft;
+		const { title, day, time, endTime, hasEndTime } = draft;
 		if (!normalizeSpeech(title)) return askDetails("title", draft, activeSignal);
 		if (!day) return askDetails("day", draft, activeSignal);
 		if (adding) {
 			if (!time) return askDetails("time", draft, activeSignal);
-			if (!time.meridiem) return ask("A.M. or P.M.?", (answer, nextSignal) => {
+			const startTime = inferRangePeriod(time, endTime, false);
+			if (!startTime.meridiem) return ask("A.M. or P.M.?", (answer, nextSignal) => {
 				const meridiem = parseMeridiem(answer);
 				if (meridiem) return details({ ...draft, time: { ...time, meridiem } }, nextSignal);
 				return correctDraft(answer, draft, nextSignal) ?? details(draft, nextSignal);
 			}, activeSignal);
-			const hour = hoursFor(time)[0];
-			const start = day.clone().hours(hour).minutes(time.minute);
-			if (start.hours() !== hour) return askDetails("time", draft, activeSignal, "That time is skipped by the clock change. What time?");
-			return confirm(`Save ${title} on ${calendar.name}, ${start.format("dddd, MMMM D, [at] h:mm A")}, for one hour?`,
-				() => calendar.add(title, start), draft, (nextSignal) => askDetails("time", draft, nextSignal), activeSignal);
+			const start = timeOnDay(day, startTime, calendar.zone);
+			if (!start) return askDetails("time", draft, activeSignal, "That time is skipped by the clock change. What time?");
+			let end = start.clone().add(1, "hour");
+			if (hasEndTime) {
+				if (!endTime) return askDetails("endTime", draft, activeSignal);
+				const finish = inferRangePeriod(endTime, startTime, true);
+			const startMinute = start.hour() * 60 + start.minute();
+			const endMinute = hoursFor(finish)[0] * 60 + finish.minute;
+				if (endMinute === startMinute) return askDetails("endTime", draft, activeSignal, "What time should it finish?");
+				end = timeOnDay(endMinute < startMinute ? day.clone().add(1, "day") : day, finish, calendar.zone);
+				if (!end) return askDetails("endTime", draft, activeSignal, "That time is skipped by the clock change. What time should it end?");
+			}
+			const when = hasEndTime ? timeRangeLabel(start, end) : `${dateAndTime(start)}, for one hour`;
+			return confirm(`Save ${title} on ${calendar.name}, ${when}?`,
+				() => calendar.add(title, start, end), draft, (nextSignal) => askDetails("time", draft, nextSignal), activeSignal);
 		}
 
-		const matches = matchingEvents(await calendar.list(day, activeSignal), title, time, calendar.zone);
+		let matches = matchingEvents(await calendar.list(day, activeSignal), title, time, calendar.zone);
 		if (activeSignal.aborted) return;
+		if (moving) {
+			matches = matches.filter((event) => (event.start?.dateTime || event.start?.date) && eventTime(event.start, calendar.zone).isSame(day, "day"));
+		}
 		if (!matches.length) {
 			const retry = (nextSignal) => askDetails("day", draft, nextSignal);
 			return ask(`I found no match on ${calendar.name}. Say another day or tell me what to change.`,
 				(answer, nextSignal) => correctDraft(answer, draft, nextSignal) ?? retry(nextSignal), activeSignal, retry);
 		}
-		if (matches.length === 1) return remove(matches[0], draft, (nextSignal) => askDetails("day", draft, nextSignal), activeSignal);
+		if (matches.length === 1) return pick(matches[0], draft, (nextSignal) => askDetails("day", draft, nextSignal), activeSignal);
 		if (matches.length <= 4) return choose(matches, draft, activeSignal);
 		return askDetails("time", draft, activeSignal, "I found several matches. What time is the event?");
 	};
-	return details(splitEventRequest(value, calendar.zone), signal);
+	return details((moving ? splitMoveRequest : splitEventRequest)(value, calendar.zone), signal);
 }
 
 function calendarAnswer (events, target = "next", now = new Date()) {

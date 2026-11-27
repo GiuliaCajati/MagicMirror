@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CalendarVoice from "../../../../modules/calendar-panel/calendar-voice";
 
 const { calendarAnswer, calendarDayRequest, editEvent, googleCalendarId } = CalendarVoice;
@@ -40,6 +40,7 @@ async function startEdit (action, request, events = []) {
 		name: "Family",
 		zone: "America/New_York",
 		add: vi.fn().mockResolvedValue(undefined),
+		move: vi.fn().mockResolvedValue(undefined),
 		remove: vi.fn().mockResolvedValue(undefined),
 		list: vi.fn().mockResolvedValue(events)
 	};
@@ -63,6 +64,77 @@ async function startEdit (action, request, events = []) {
 }
 
 describe("calendar voice conversation", () => {
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		// It's Friday evening in New York and already Saturday in UTC.
+		vi.setSystemTime(new Date("2026-11-28T01:00:00Z"));
+	});
+
+	afterEach(() => vi.useRealTimers());
+
+	it.each(["spin class tomorrow from 6 to 7 PM", "spin class tomorrow from six to seven p m"])("saves the explicit range in New York for %s", async (request) => {
+		const turn = await startEdit("ADD_EVENT", request);
+		expect(turn.prompt()).toBe("Save spin class on Family, Saturday, November 28, at 6:00 PM to 7:00 PM?");
+		expect(turn.calendar.add).not.toHaveBeenCalled();
+
+		await turn.say("yes");
+		const [title, start, end] = turn.calendar.add.mock.calls[0];
+		expect(title).toBe("spin class");
+		expect(start.format()).toBe("2026-11-28T18:00:00-05:00");
+		expect(end.format()).toBe("2026-11-28T19:00:00-05:00");
+		expect(turn.reply).toHaveBeenCalledWith("Event saved.", expect.anything(), true);
+	});
+
+	it("asks for an unclear end time instead of using the default duration", async () => {
+		const turn = await startEdit("ADD_EVENT", "spin class tomorrow from six PM to later");
+		expect(turn.prompt()).toBe("What time should it end?");
+		await turn.say("seven thirty");
+		expect(turn.prompt()).toContain("6:00 PM to 7:30 PM?");
+		await turn.say("no");
+		expect(turn.calendar.add).not.toHaveBeenCalled();
+		expect(turn.reply).toHaveBeenCalledWith("Cancelled.", expect.anything());
+	});
+
+	const recurringInstance = {
+		id: "spin-instance",
+		recurringEventId: "spin-series",
+		etag: "instance-version",
+		summary: "Spin class",
+		start: { dateTime: "2026-11-28T18:00:00-05:00" },
+		end: { dateTime: "2026-11-28T19:30:00-05:00" }
+	};
+
+	it("offers two matches, moves only the chosen occurrence and confirms after Google succeeds", async () => {
+		const earlier = { ...recurringInstance, id: "earlier", start: { dateTime: "2026-11-28T06:00:00-05:00" }, end: { dateTime: "2026-11-28T07:00:00-05:00" } };
+		const turn = await startEdit("MOVE_EVENT", "tomorrow’s spin class to 8 PM", [earlier, recurringInstance]);
+		expect(turn.prompt()).toMatch(/^Which one\? 1, Spin class.+ 2, Spin class/);
+		await turn.say("second one");
+		expect(turn.prompt()).toBe("Move Spin class, Saturday, November 28, at 6:00 PM on Family to Saturday, November 28, at 8:00 PM to 9:30 PM?");
+		expect(turn.calendar.move).not.toHaveBeenCalled();
+		const saved = Promise.withResolvers();
+		turn.calendar.move.mockReturnValueOnce(saved.promise);
+		const saving = turn.say("yes");
+		const [event, start, end] = turn.calendar.move.mock.calls[0];
+		expect(event.id).toBe("spin-instance");
+		expect(start.format()).toBe("2026-11-28T20:00:00-05:00");
+		expect(end.diff(start, "minutes")).toBe(90);
+		expect(turn.reply).not.toHaveBeenCalled();
+		expect(turn.refresh).not.toHaveBeenCalled();
+		saved.resolve();
+		await saving;
+		expect(turn.reply).toHaveBeenCalledWith("Event moved.", expect.anything(), true);
+		expect(turn.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("never confirms a move that conflicts with a change in Google Calendar", async () => {
+		const turn = await startEdit("MOVE_EVENT", "tomorrow s spin class to eight p m", [recurringInstance]);
+		expect(turn.prompt()).toContain("8:00 PM to 9:30 PM?");
+		turn.calendar.move.mockRejectedValueOnce(Object.assign(new Error("Version conflict"), { status: 412 }));
+		await turn.say("move it");
+		expect(turn.reply).toHaveBeenCalledWith("That event changed in Google Calendar. Please ask again.", expect.anything());
+		expect(turn.refresh).not.toHaveBeenCalled();
+	});
+
 	it("accepts date and time together, then reads back a correction before saving", async () => {
 		const turn = await startEdit("ADD_EVENT", "spin class");
 		expect(turn.prompt()).toBe("What day?");

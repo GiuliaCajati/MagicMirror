@@ -27,6 +27,7 @@ const RETRY_DELAY = 10_000;
 const AUDIO_DRAIN_MS = 350;
 const RESULT_HINT = "Say a number, part of a title, or scroll down.";
 const wakeOnlyActions = new Set(["PHONE_A_FRIEND", "RESTART_MIRROR", "REBOOT_PI"]);
+const calendarEditActions = new Set(["ADD_EVENT", "MOVE_EVENT", "REMOVE_EVENT"]);
 const isCommandTurn = (turn) => turn?.commands && !turn.answer;
 const videoActions = {
 	START_VIDEO: "play", PLAY_MEDIA: "play", RESUME_WORKOUT: "play", PAUSE_WORKOUT: "pause",
@@ -34,7 +35,7 @@ const videoActions = {
 };
 const screenHelp = {
 	home: ["OPEN_CALENDAR", "WEATHER_NOW", "OPEN_YOUTUBE", "OPEN_GOOGLE", "START_WORKOUT", "SET_TIMER"],
-	calendar: ["CALENDAR_NEXT", "CALENDAR_TOMORROW", "CALENDAR_DAY", "ADD_EVENT", "REMOVE_EVENT", "CLOSE_CALENDAR"],
+	calendar: ["CALENDAR_NEXT", "CALENDAR_TOMORROW", "CALENDAR_DAY", ...calendarEditActions, "CLOSE_CALENDAR"],
 	workout: ["PAUSE_WORKOUT", "WORKOUT_VOLUME_UP", "SET_TIMER", "RESUME_WORKOUT", "WORKOUT_VOLUME_DOWN", "STOP_WORKOUT"],
 	google: ["TYPE_TEXT", "SEARCH_CURRENT_SITE", "SCROLL_DOWN", "SEARCH_LAST_YOUTUBE", "CLOSE_BROWSER"],
 	chatgpt: ["TYPE_TEXT", "CLOSE_BROWSER"],
@@ -71,7 +72,7 @@ module.exports = NodeHelper.create({
 
 	startRecognizer () {
 		const dictationPath = existsSync(join(dictation, "am", "final.mdl")) ? dictation : model;
-		if (dictationPath === model) Log.info("Run voice-commands/setup.sh to install the larger YouTube dictation model.");
+		if (dictationPath === model) Log.info("Run voice-commands/setup.sh to install the larger dictation model for event titles and searches.");
 		const recognizerArgs = [join(__dirname, "recognize.py"), model, dictationPath, JSON.stringify(commandGrammar), JSON.stringify(wakePhrases)];
 		const recognizer = spawn(python, recognizerArgs, {
 			stdio: ["pipe", "pipe", "pipe"]
@@ -200,7 +201,7 @@ module.exports = NodeHelper.create({
 		} catch (error) {
 			if (signal.aborted) return;
 			Log.warn(`Voice command failed: ${error.message}`);
-			await this.reply(["ADD_EVENT", "REMOVE_EVENT"].includes(action)
+			await this.reply(calendarEditActions.has(action)
 				? "Google Calendar is unavailable." : "I couldn’t complete that. Please try again.", signal);
 		}
 	},
@@ -315,6 +316,7 @@ module.exports = NodeHelper.create({
 			case "CALENDAR_DAY":
 				return this.readCalendar(value ?? (action === "CALENDAR_TOMORROW" ? "tomorrow" : "next"), signal);
 			case "ADD_EVENT":
+			case "MOVE_EVENT":
 			case "REMOVE_EVENT":
 				return editEvent(action, value, {
 					ask: (prompt, answer, activeSignal, retry) => this.ask(prompt, answer, activeSignal, retry),
@@ -485,7 +487,7 @@ module.exports = NodeHelper.create({
 		const screen = await target.screen() ?? this.mirrorScreen ?? "home";
 		const visible = screen === "youtube-results" ? (await target.results())?.count : 0;
 		const actions = screenHelp[screen].filter((action) => {
-			if (["ADD_EVENT", "REMOVE_EVENT"].includes(action)) return calendarEditingConfigured();
+			if (calendarEditActions.has(action)) return calendarEditingConfigured();
 			if (action === "PLAY_YOUTUBE_RESULT") return visible > 0;
 			return action !== "BACK_TO_RESULTS" || Boolean(this.youtubeQuery);
 		});

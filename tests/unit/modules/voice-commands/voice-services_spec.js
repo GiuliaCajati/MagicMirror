@@ -10,6 +10,7 @@ const helperPath = new URL("../../../../modules/voice-commands/node_helper.js", 
 afterEach(() => {
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
+	vi.useRealTimers();
 });
 
 /**
@@ -537,12 +538,46 @@ describe("voice command services", () => {
 		expect(helper.dialogue.prompt).toMatch(/Save spin class on Giulia and Dylan, .+ at 6:00 PM, for one hour\?/);
 		expect(calendar.add).not.toHaveBeenCalled();
 		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
-		expect(calendar.add).toHaveBeenCalledWith("spin class", expect.objectContaining({ _isAMomentObject: true }));
-		expect(calendar.add.mock.calls[0][1].format("HH:mm")).toBe("18:00");
+		const [title, start, end] = calendar.add.mock.calls[0];
+		expect(title).toBe("spin class");
+		expect(start.format("HH:mm")).toBe("18:00");
+		expect(end.format("HH:mm")).toBe("19:00");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
+	});
+
+	it("opens the calendar and moves a timed occurrence using the free-dictation listener", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-11-28T01:00:00Z"));
+		const event = {
+			id: "spin_occurrence",
+			recurringEventId: "spin",
+			etag: "occurrence-version",
+			summary: "Spin class",
+			start: { dateTime: "2026-11-28T18:00:00-05:00" },
+			end: { dateTime: "2026-11-28T19:00:00-05:00" }
+		};
+		const calendar = { name: "Family", zone: "America/New_York", list: vi.fn().mockResolvedValue([event]), move: vi.fn().mockResolvedValue({}) };
+		const helper = setupHelper(process, {
+			"../calendar-panel/calendar-voice.js": {
+				...CalendarVoice, editEvent: (...args) => CalendarVoice.editEvent(...args, calendar)
+			}
+		});
+		attachRecognizer(helper);
+		await helper.handleRecognition({ dictation: "open calendar" });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "OPEN_CALENDAR");
+		await helper.handleRecognition({ dictation: "move tomorrow s spin class to eight p m", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toContain("8:00 PM to 9:00 PM?");
+		expect(calendar.move).not.toHaveBeenCalled();
+		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
+		expect(calendar.move).toHaveBeenCalledOnce();
+		expect(calendar.move.mock.calls[0][0]).toBe(event);
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Event moved.", expect.any(AbortSignal));
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
 	});
 
 	it("offers numbered calendar matches, accepts cancellation, and only deletes the confirmed occurrence", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-11-28T01:00:00Z"));
 		const first = { id: "series1_instance", recurringEventId: "series1", etag: "first", summary: "Spin Class", start: { dateTime: "2026-11-28T08:00:00-05:00" } };
 		const second = { id: "series2_instance", recurringEventId: "series2", etag: "second", summary: "Spin Class", start: { dateTime: "2026-11-28T18:00:00-05:00" } };
 		const calendar = { name: "Giulia and Dylan", zone: "America/New_York", list: vi.fn().mockResolvedValue([first, second]), remove: vi.fn() };

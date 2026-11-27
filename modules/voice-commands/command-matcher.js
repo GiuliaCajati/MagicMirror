@@ -129,9 +129,15 @@ const dictationCommands = [
 	{ action: "PLAY_SAVED_WORKOUT", prefixes: ["play my"], pattern: /^play\s+my(?=\s|$)/i },
 	{
 		action: "ADD_EVENT",
-		example: "add spin class tomorrow at six",
+		example: "add spin class tomorrow from six to seven P M",
 		prefixes: ["add", "add event", "schedule"],
 		pattern: /^(?:add(?:\s+(?:an?\s+)?event)?|schedule)(?=\s|$)/i
+	},
+	{
+		action: "MOVE_EVENT",
+		example: "move tomorrow’s spin class to eight P M",
+		prefixes: ["move", "move event", "reschedule"],
+		pattern: /^(?:move|reschedule)(?:\s+(?:the\s+)?event)?(?=\s|$)/i
 	},
 	{
 		action: "REMOVE_EVENT",
@@ -281,7 +287,7 @@ function dictatedCommand (action, value) {
 	}
 	const query = action === "PLAY_YOUTUBE" ? value.replace(/\s+on\s+you\s*tube[.!?]*$/i, "").trim() : value;
 	if (action === "PLAY_YOUTUBE" && /^(?:result(?:\s+number)?|number)\s+\w+[.!?]*$/i.test(query)) return null;
-	return query || ["SEARCH_CURRENT_SITE", "TYPE_TEXT", "ADD_EVENT", "REMOVE_EVENT"].includes(action) ? { action, value: query } : null;
+	return query || ["SEARCH_CURRENT_SITE", "TYPE_TEXT", "ADD_EVENT", "MOVE_EVENT", "REMOVE_EVENT"].includes(action) ? { action, value: query } : null;
 }
 
 function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CONFIDENCE) {

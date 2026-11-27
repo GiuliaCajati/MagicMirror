@@ -175,6 +175,26 @@ describe("mirror voice commands", () => {
 	});
 
 	it.each([
+		["add", "spin class tomorrow from 6 to 7 PM", "ADD_EVENT"],
+		["move", "tomorrow’s spin class to 8 PM", "MOVE_EVENT"],
+		["reschedule", "tomorrow s pottery workshop to eight p m", "MOVE_EVENT"]
+	])("passes the whole event request from free dictation after %s", (verb, value, action) => {
+		const text = `hey magic ${verb} [unk]`;
+		expect(commandGrammar).toContain(text);
+		expect(interpretUtterance({ text, dictation: `${verb} ${value}` }).command).toEqual({ action, value });
+		expect(interpretUtterance({ text: `${verb} ${value}` }).command).toBeNull();
+	});
+
+	it("uses the constrained move verb when the free decoder hears a different word", () => {
+		const text = "hey magic move [unk]";
+		const value = "tomorrow s pottery workshop to eight p m";
+		const dictation = `moved ${value}`;
+		const result = text.split(" ").map((word, index) => ({ word, end: index + 1, conf: 1 }));
+		const dictationWords = dictation.split(" ").map((word, index) => ({ word, start: index + 2, end: index + 3 }));
+		expect(interpretUtterance({ text, result, dictation, dictationWords }).command).toEqual({ action: "MOVE_EVENT", value });
+	});
+
+	it.each([
 		["hey magic search you tube for [unk]", "search you to for twenty minute beginner pilates", "SEARCH_YOUTUBE"],
 		["hey magic search for [unk]", "search four twenty minute beginner pilates", "SEARCH_CURRENT_SITE"]
 	])("recovers the full title when dictation mishears %j", (text, dictation, action) => {

@@ -61,23 +61,30 @@ You can say **Restart the mirror** when using Electron or PM2, and **Reboot** st
 
 ## Enable Google Calendar edits
 
-1. In Google Cloud, enable the Google Calendar API in the project containing your service account. Create a JSON key for the service account. Keep the key outside the MagicMirror checkout. [Google’s service account key setup](https://docs.cloud.google.com/iam/docs/keys-create-delete)
-2. In Google Calendar settings, share the calendar already shown on the mirror with the service account’s email and grant **Make changes to events**. [Google Calendar sharing permissions](https://developers.google.com/workspace/calendar/api/concepts/sharing)
-3. As the Pi’s desktop user, run the following from the MagicMirror checkout. Use the downloaded JSON file’s actual path in the `install` command. The check reports the calendar name and access Google granted without changing any events. Restart MagicMirror using your usual launcher after the check passes.
+Choose the Google account and the target calendar. In Google Calendar settings, copy the exact **Calendar ID** from **Integrate calendar**. Use `owned` when signing in as the calendar owner, or `shared` when signing in as an invited editor. The mirror requests the corresponding event-editing permission and verifies the signed-in account and access to the chosen calendar. [Google Calendar OAuth scopes](https://developers.google.com/workspace/calendar/api/auth)
+
+In the **MagicMirror** Google Cloud project, enable the Google Calendar API and use a **Desktop app** OAuth client from **Google Auth Platform → Clients**. Reuse an existing Desktop client's downloaded JSON. Google authorizations for External apps in Testing expire after seven days. Check the project's **Audience** setting if the mirror needs ongoing offline access. [Desktop app OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [OAuth audience settings](https://support.google.com/cloud/answer/15549945)
+
+**Mac**
 
 ```sh
-mkdir -p "$HOME/.config/magicmirror"
-install -m 600 "$HOME/Downloads/calendar-service-account.json" "$HOME/.config/magicmirror/calendar-service-account.json"
+ssh pi-user@pi-host 'umask 077; dir="$HOME/.config/magicmirror/google"; install -d -m 700 "$dir" && (set -C; cat > "$dir/credentials.json")' < "$HOME/Downloads/client_secret_YOUR_FILE.json"
+```
+
+Use your Pi's SSH destination and the actual downloaded filename. The command creates the credentials file privately and leaves any existing file in place. The credentials and the refresh token both belong in `~/.config/magicmirror/google/` on the Pi.
+
+**Pi desktop**
+
+```sh
+cd ~/MagicMirror
+git pull --ff-only origin main
+node --run calendar:authorize
 node --run calendar:check
 ```
 
-The mirror uses the calendar ID from its existing Google Calendar feed when there is exactly one. If you choose a different calendar or the check cannot identify one, copy the writable calendar’s **Calendar ID** from **Integrate calendar**. Add the following line to your existing `~/.config/magicmirror/voice.env` and source that file before running the check and in your Wayland launcher.
+Enter the **MagicMirror** project ID and the exact Google account and calendar you selected. The authorization command opens a private Chromium window for Google consent and stores the refresh token in `~/.config/magicmirror/google/token.json`. The check verifies write access without changing events. Restart MagicMirror using your usual launcher after the check passes.
 
-```sh
-export MM_GOOGLE_CALENDAR_ID='paste-your-calendar-ID-here'
-```
-
-Say **Add spin class tomorrow at six** or **Remove spin class on Saturday**. The mirror asks for missing details, offers numbered matches when needed, and reads the selected calendar and event back for confirmation. New events last one hour and use the selected calendar’s time zone. For recurring events, the selected occurrence is removed. After Google confirms a change, MagicMirror refetches its existing ICS feeds. Google may take time to publish that change in the feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
+Say **Hey Magic, add spin class tomorrow from six to seven PM** or **Hey Magic, move tomorrow’s spin class to eight PM**. The mirror uses New York time, asks when details are missing or multiple events match, and reads back the proposed change for confirmation. Moving a recurring event updates only the selected occurrence and keeps its duration. After Google saves the change, the mirror reports success and refetches the configured feeds. Google may take time to publish that change to the displayed calendar feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
 
 ## Optional assistant and YouTube API search
 
