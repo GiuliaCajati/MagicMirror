@@ -20,34 +20,46 @@ This checkout already enables `voice-commands`, `workout`, and `calendar-panel` 
 
 Run the setup script again if you already had voice commands installed. It reuses the small command model and downloads the 128 MB English dictation model used for titles and flexible phrasing.
 
+### Hearing the wake phrase across the room
+
+The existing Vosk decoders can corroborate the exact wake phrase when one of them is unsure about a word. Check `wpctl status` on the Pi and confirm the reSpeaker is the default **source**. Use the on-screen transcript to test from where you stand.
+
+If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
+
 ## What to say
 
 Say **Hey Magic** followed by the command in the same breath. You can also say **Hey Magic**, pause briefly, then finish the command within seven seconds. Pause at the end so the recognizer can detect the end of the utterance. **Hey Mirror** still works. The existing open and close commands for the calendar and workout also work on their own.
 
-| Say after “Hey Magic”                         | What happens                                                                               |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Open calendar / close calendar                | Opens or closes the calendar panel                                                         |
-| Start my workout / stop workout               | Opens or closes the default workout                                                        |
-| Start video                                   | Plays the current workout or opens the default workout                                     |
-| Pause video / pause my workout                | Pauses the workout player, including on a repeated pause                                   |
-| Resume my workout / keep playing              | Resumes the workout player                                                                 |
-| Volume up / volume down                       | Adjusts the workout player's volume by 10 percentage points. Volume up also unmutes it.    |
-| Go back 30 seconds / skip ahead 30 seconds    | Seeks in the current workout video                                                         |
-| Play my smile                                 | Opens the existing `:)` workout                                                            |
-| Open YouTube / close YouTube                  | Opens or closes the mirror's public YouTube window in Chromium                             |
-| Search for beginner Pilates                   | Searches in the mirror's open YouTube tab                                                  |
-| Search YouTube for 20-minute beginner Pilates | Opens the browser results for the full dictated request                                    |
-| Show YouTube results for beginner Pilates     | Shows numbered titles on the mirror when a YouTube API key is configured                   |
-| Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
-| Phone a friend                                | Listens for one question and then reads and displays a short Ollama answer                 |
-| Restart / restart the mirror                  | Restarts MagicMirror when launched through Electron or PM2                                 |
-| Reboot                                        | Restarts the entire Pi                                                                     |
+| Say after “Hey Magic”                                | What happens                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Open calendar / close calendar                       | Opens or closes the calendar panel                                                         |
+| Start my workout / stop workout                      | Opens or closes the default workout                                                        |
+| Start video                                          | Plays the current workout or opens the default workout                                     |
+| Pause video / pause my workout                       | Pauses the workout player, including on a repeated pause                                   |
+| Resume my workout / keep playing                     | Resumes the workout player                                                                 |
+| Volume up / volume down                              | Adjusts the workout player's volume by 10 percentage points. Volume up also unmutes it.    |
+| Go back 30 seconds / skip ahead 30 seconds           | Seeks in the current workout video                                                         |
+| Play my smile                                        | Opens the existing `:)` workout                                                            |
+| Open Google                                          | Opens Google in the mirror's browser                                                       |
+| Google the weather tomorrow / look up New York pizza | Searches Google                                                                            |
+| Open ChatGPT                                         | Opens ChatGPT in the mirror's browser                                                      |
+| Open YouTube / close YouTube                         | Opens or closes the mirror's public YouTube window in Chromium                             |
+| Play                                                 | Resumes a video in the mirror's YouTube tab or opens YouTube                               |
+| Play beginner Pilates on YouTube                     | Opens YouTube results for the requested title, starting the browser if needed              |
+| Search for beginner Pilates                          | Searches Google when Google is active and YouTube otherwise                                |
+| Back to the mirror                                   | Closes the mirror's browser                                                                |
+| Search YouTube for 20-minute beginner Pilates        | Opens the browser results for the full dictated request                                    |
+| Show YouTube results for beginner Pilates            | Shows numbered titles on the mirror when a YouTube API key is configured                   |
+| Play the first one / play number two                 | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
+| Phone a friend                                       | Listens for one question and then reads and displays a short Ollama answer                 |
+| Restart / restart the mirror                         | Restarts MagicMirror when launched through Electron or PM2                                 |
+| Reboot                                               | Restarts the entire Pi                                                                     |
 
 Voice playback controls apply to the mirror's embedded YouTube workout player. Videos you open from the YouTube website in the desktop browser use that browser's controls.
 
-The workout panel's **Open YouTube** button uses the same window as the voice command. The Pi must have `chromium` or `chromium-browser` installed. Chromium opens public YouTube in an incognito window with its own data directory at `~/.config/magicmirror-public-youtube`. Keep this window signed out. Use your usual browser for signed-in viewing.
+The workout panel's **Open YouTube** button uses the same window as the voice command. The Pi must have `chromium` or `chromium-browser` installed. YouTube, Google, and ChatGPT share an incognito window with its own data directory at `~/.config/magicmirror-public-youtube`. ChatGPT sign-in depends on your region and network. **Phone a friend** uses the mirror's local Ollama setup. [ChatGPT sign-in help](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page)
 
-With YouTube open, say **“Hey Magic, search for”** and then say the title on its own within seven seconds. You can also say the whole request together. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay.
+Say **“Hey Magic, search for”** and then say the topic on its own within seven seconds. You can also say the whole request together. The short phrase searches Google when its tab is active and opens YouTube results otherwise. Say **“Google”** followed by a topic to choose Google directly. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay if you are upgrading an older installation.
 
 After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. If Chromium is in front, the public YouTube tab shows the listening status. The submitted search appears in YouTube’s own search box.
 

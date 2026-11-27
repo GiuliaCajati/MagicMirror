@@ -30,7 +30,16 @@ describe("mirror voice commands", () => {
 		["Hey Mirror, keep playing", "RESUME_WORKOUT"],
 		["Hey Magic, go back 30 seconds", "REWIND_WORKOUT"],
 		["Hey Magic, skip ahead thirty seconds", "ADVANCE_WORKOUT"],
-		["Hey Magic, open you tube", "OPEN_YOUTUBE"]
+		["Hey Magic, open you tube", "OPEN_YOUTUBE"],
+		["Hey Magic, play on YouTube", "OPEN_YOUTUBE"],
+		["Hey Magic, go to Google", "OPEN_GOOGLE"],
+		["Hey Magic, launch ChatGPT", "OPEN_CHATGPT"],
+		["Hey Magic, could you open Chat G P T?", "OPEN_CHATGPT"],
+		["Hey Magic, open chat G.P.T.", "OPEN_CHATGPT"],
+		["Hey Magic, press play", "PLAY_MEDIA"],
+		["Hey Magic, back to the mirror", "CLOSE_BROWSER"],
+		["Hey Magic, louder", "WORKOUT_VOLUME_UP"],
+		["Hey Magic, rewind thirty seconds", "REWIND_WORKOUT"]
 	])("maps %j to %s", (phrase, command) => {
 		expect(matchCommand(phrase)).toBe(command);
 	});
@@ -66,6 +75,9 @@ describe("mirror voice commands", () => {
 			"[unk]",
 			"hey magic search you tube for [unk]",
 			"hey magic search for [unk]",
+			"hey magic search google for [unk]",
+			"hey magic open chat g p t",
+			"hey magic play [unk]",
 			"hey magic phone a friend",
 			"hey magic pause my workout",
 			"hey magic start video",
@@ -78,13 +90,28 @@ describe("mirror voice commands", () => {
 	it.each([
 		["Hey Magic, search YouTube for 20-minute beginner Pilates", "SEARCH_YOUTUBE", "20-minute beginner Pilates"],
 		["search you tube for twenty minute beginner pilates with no equipment", "SEARCH_YOUTUBE", "twenty minute beginner pilates with no equipment"],
-		["Hey Magic, search for Pilates & mobility #2", "SEARCH_OPEN_YOUTUBE", "Pilates & mobility #2"],
+		["Hey Magic, search for Pilates & mobility #2", "SEARCH_CURRENT_SITE", "Pilates & mobility #2"],
+		["Hey Magic, search Pilates & mobility #2", "SEARCH_CURRENT_SITE", "Pilates & mobility #2"],
+		["Hey Magic, search on Google for Pi 5 Wi-Fi", "SEARCH_GOOGLE", "Pi 5 Wi-Fi"],
+		["Hey Magic, open Google and search for tomato soup recipes", "SEARCH_GOOGLE", "tomato soup recipes"],
+		["Hey Magic, open YouTube and search for beginner Pilates", "SEARCH_YOUTUBE", "beginner Pilates"],
+		["Hey Magic, Google Raspberry Pi accessories", "SEARCH_GOOGLE", "Raspberry Pi accessories"],
+		["Hey Magic, could you look up C++ references?", "SEARCH_GOOGLE", "C++ references?"],
 		["Hey Magic, show YouTube results for beginner Pilates", "SHOW_YOUTUBE_RESULTS", "beginner Pilates"],
 		["play my morning Pilates", "PLAY_SAVED_WORKOUT", "morning Pilates"],
+		["Hey Magic, play Florence + the Machine on YouTube", "PLAY_YOUTUBE", "Florence + the Machine"],
+		["Hey Magic, play on you tube 20-minute Pilates", "PLAY_YOUTUBE", "20-minute Pilates"],
+		["Hey Magic, watch beginner Pilates", "PLAY_YOUTUBE", "beginner Pilates"],
 		["play the first one", "PLAY_YOUTUBE_RESULT", 1],
-		["play number two", "PLAY_YOUTUBE_RESULT", 2]
+		["play number two", "PLAY_YOUTUBE_RESULT", 2],
+		["play result two", "PLAY_YOUTUBE_RESULT", 2]
 	])("preserves the argument in %j", (phrase, action, value) => {
 		expect(matchCommand(phrase)).toEqual({ action, value });
+	});
+
+	it("leaves out-of-range numbered selections out of YouTube title search", () => {
+		expect(interpretUtterance({ dictation: "play result eight" }).command).toBeNull();
+		expect(interpretUtterance({ dictation: "play number nine" }).command).toBeNull();
 	});
 
 	it("uses free dictation after wake and retains the constrained path for bare legacy commands", () => {
@@ -103,7 +130,7 @@ describe("mirror voice commands", () => {
 
 	it.each([
 		["hey magic search you tube for [unk]", "search you to for twenty minute beginner pilates", "SEARCH_YOUTUBE"],
-		["hey magic search for [unk]", "search four twenty minute beginner pilates", "SEARCH_OPEN_YOUTUBE"]
+		["hey magic search for [unk]", "search four twenty minute beginner pilates", "SEARCH_CURRENT_SITE"]
 	])("recovers the full title when dictation mishears %j", (text, dictation, action) => {
 		const result = text.split(" ").map((word, index) => ({ word, end: index + 1, conf: 1 }));
 		const dictationWords = dictation.split(" ").map((word, index) => ({ word, start: index + 2, end: index + 3 }));
@@ -126,10 +153,18 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text: "hey magic restart", dictation: "restart the video" }).command).toBeNull();
 	});
 
+	it("leaves negated requests alone even if the grammar heard a command", () => {
+		const text = "hey magic play [unk]";
+		const result = text.split(" ").map((word, index) => ({ word, end: index + 1, conf: 1 }));
+		const dictation = "please do not play beginner pilates";
+		const dictationWords = dictation.split(" ").map((word, index) => ({ word, start: index + 2, end: index + 3 }));
+		expect(interpretUtterance({ text, result, dictation, dictationWords })).toEqual({ command: null });
+	});
+
 	it("uses a separate search follow-up as the query", () => {
 		const dictation = "beginner Pilates without equipment";
 		expect(interpretUtterance({ dictation, searchContinuation: true }).command)
-			.toEqual({ action: "SEARCH_OPEN_YOUTUBE", value: dictation });
+			.toEqual({ action: "SEARCH_CURRENT_SITE", value: dictation });
 		expect(interpretUtterance({ text: dictation }).command).toBeNull();
 	});
 

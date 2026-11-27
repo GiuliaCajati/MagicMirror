@@ -9,6 +9,9 @@ const { YouTubeBrowser } = WorkoutBrowser;
 const home = "/home/Mirror User";
 const homePage = "https://www.youtube.com/";
 const resultsPage = "https://www.youtube.com/results?search_query=Pilates+%26+mobility+%232";
+const googlePage = "https://www.google.com/";
+const googleResults = "https://www.google.com/search?q=Pilates+%26+mobility+%232";
+const chatGPTPage = "https://chatgpt.com/";
 const query = "Pilates & mobility #2";
 const env = { XDG_RUNTIME_DIR: "/run/user/1000", WAYLAND_DISPLAY: "wayland-1" };
 
@@ -36,6 +39,7 @@ function makeChromium (url, requests, evaluate = () => false) {
 			result = { targetInfos: listed ? [otherTab, youtubeTab] : [youtubeTab] };
 			listed = true;
 		}
+		if (request.method === "Target.getTargetInfo") result = { targetInfo: youtubeTab };
 		if (request.method === "Target.attachToTarget") result = { sessionId: "youtube-session" };
 		if (request.method === "Runtime.evaluate") result = { result: { value: evaluate(request.params.expression) } };
 		if (request.method === "Page.navigate") youtubeTab.url = request.params.url;
@@ -48,7 +52,7 @@ function makeChromium (url, requests, evaluate = () => false) {
 	return child;
 }
 
-describe("public YouTube Chromium launcher", () => {
+describe("public mirror Chromium launcher", () => {
 	it.each([
 		[undefined, homePage],
 		[query, resultsPage]
@@ -108,6 +112,76 @@ describe("public YouTube Chromium launcher", () => {
 		await browser.close();
 		await browser.search(query);
 		expect(launch).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["google", googlePage],
+		["google-search", googleResults],
+		["chatgpt", chatGPTPage],
+		["search", resultsPage],
+		["play", homePage]
+	])("starts a closed browser for %s with the encoded public URL", async (command, url) => {
+		const launch = vi.fn(() => makeChromium(url, []));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		const commands = {
+			google: () => browser.openGoogle(),
+			"google-search": () => browser.openGoogle(query),
+			chatgpt: () => browser.openChatGPT(),
+			search: () => browser.searchCurrent(query),
+			play: () => browser.play()
+		};
+		await commands[command]();
+		expect(launch).toHaveBeenCalledTimes(1);
+		expect(launch.mock.calls[0][1].at(-1)).toBe(url);
+		await browser.close();
+	});
+
+	it("reuses the managed tab for Google, ChatGPT and YouTube without injecting scripts on other sites", async () => {
+		const requests = [];
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await Promise.all([browser.openGoogle(), browser.searchCurrent(query)]);
+		await browser.showVoiceStatus("search");
+		await browser.openChatGPT();
+		await browser.showVoiceStatus("search");
+		await browser.searchCurrent(query);
+		await browser.play();
+		expect(launch).toHaveBeenCalledTimes(1);
+		const navigations = requests.filter(({ method }) => method === "Page.navigate");
+		expect(navigations.map(({ params }) => params.url)).toEqual([googleResults, chatGPTPage, resultsPage]);
+		expect(requests.map(({ method }) => method)).not.toContain("Runtime.evaluate");
+		await browser.close();
+	});
+
+	it("opens YouTube from Google for play and attempts to resume an existing watch page", async () => {
+		const requests = [];
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), requests));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.openGoogle();
+		await browser.play();
+		expect(launch).toHaveBeenCalledTimes(1);
+		expect(requests).toContainEqual(expect.objectContaining({ method: "Page.navigate", params: { url: homePage } }));
+		await browser.close();
+
+		const watchPage = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+		const video = { paused: true, play: vi.fn().mockResolvedValue(undefined) };
+		const evaluate = (expression) => runInNewContext(expression, {
+			location: new URL(watchPage),
+			document: { querySelector: () => video }
+		});
+		const watchBrowser = new YouTubeBrowser({
+			launch: () => makeChromium(watchPage, requests, evaluate),
+			home,
+			env
+		});
+		await watchBrowser.open();
+		await watchBrowser.play();
+		expect(video.play).toHaveBeenCalledExactlyOnceWith();
+		expect(requests).toContainEqual(expect.objectContaining({
+			method: "Runtime.evaluate",
+			params: expect.objectContaining({ userGesture: true })
+		}));
+		await watchBrowser.close();
 	});
 
 	it("fills and submits the loaded YouTube search form without a page navigation", async () => {

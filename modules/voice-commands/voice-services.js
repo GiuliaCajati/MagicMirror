@@ -6,7 +6,7 @@ const ollamaInstructions = [
 	"Classify a MagicMirror voice request. Return a JSON object with an action.",
 	`Use only these actions for exact intents: ${fixedActions.join(", ")}.`,
 	"REWIND_WORKOUT and ADVANCE_WORKOUT each move exactly 30 seconds.",
-	"SEARCH_YOUTUBE takes a string value copied from the requested search terms.",
+	"SEARCH_YOUTUBE, SEARCH_GOOGLE, and PLAY_YOUTUBE take a string value copied from the requested search terms or title.",
 	"PLAY_SAVED_WORKOUT takes a string value with the requested saved workout name.",
 	"PLAY_YOUTUBE_RESULT takes an integer value from 1 to 3 for the displayed result.",
 	"Use NONE for unrelated, ambiguous, negative, or unsupported requests. Never provide URLs or IDs."
@@ -38,7 +38,7 @@ async function askOllama (request, url, model, signal) {
 		if (action === "PLAY_YOUTUBE_RESULT" && Number.isInteger(value) && value >= 1 && value <= 3) {
 			return { action, value };
 		}
-		if ((action === "SEARCH_YOUTUBE" || action === "PLAY_SAVED_WORKOUT")
+		if (["SEARCH_YOUTUBE", "SEARCH_GOOGLE", "PLAY_YOUTUBE", "PLAY_SAVED_WORKOUT"].includes(action)
 			&& typeof value === "string" && value.trim() && value.length <= MAX_REQUEST_LENGTH) {
 			return { action, value: value.trim() };
 		}

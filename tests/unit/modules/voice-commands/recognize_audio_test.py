@@ -1,0 +1,95 @@
+import importlib.util
+import io
+import json
+import sys
+import unittest
+from array import array
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+RECOGNIZER = Path(__file__).parents[4] / "modules" / "voice-commands" / "recognize.py"
+spec = importlib.util.spec_from_file_location("recognize", RECOGNIZER)
+recognize = importlib.util.module_from_spec(spec)
+with patch.dict(sys.modules, {"vosk": Mock()}):
+    spec.loader.exec_module(recognize)
+
+
+class MicrophoneGainTest(unittest.TestCase):
+    def test_boosts_quiet_speech_and_preserves_pcm_length(self):
+        audio = array("h", [-80, 0, 200, -300]).tobytes()
+        self.assertEqual(
+            recognize.amplify_audio(audio, 2),
+            array("h", [-160, 0, 400, -600]).tobytes(),
+        )
+
+    def test_limits_gain_by_peak_without_clipping(self):
+        audio = array("h", [-20000, 10000, 0]).tobytes()
+        self.assertEqual(
+            recognize.amplify_audio(audio, 4),
+            array("h", [-32767, 16383, 0]).tobytes(),
+        )
+        full_scale = array("h", [-32768, 100]).tobytes()
+        self.assertEqual(recognize.amplify_audio(full_scale, 4), full_scale)
+
+    def test_preserves_silence_and_unity_gain(self):
+        silence = bytes(3200)
+        self.assertEqual(recognize.amplify_audio(silence, 4), silence)
+        audio = array("h", [-20000, 10000, 0]).tobytes()
+        self.assertEqual(recognize.amplify_audio(audio, 1), audio)
+
+    def test_accepts_custom_gain_and_recovers_from_invalid_values(self):
+        with patch.dict(recognize.os.environ, {"MM_VOICE_GAIN": "3.5"}):
+            self.assertEqual(recognize.read_microphone_gain(), 3.5)
+        for value in ("0", "9", "nan", "inf", "loud"):
+            with self.subTest(value=value):
+                with patch.dict(recognize.os.environ, {"MM_VOICE_GAIN": value}), redirect_stderr(io.StringIO()):
+                    self.assertEqual(recognize.read_microphone_gain(), recognize.DEFAULT_MIC_GAIN)
+
+
+class WakeRecognitionTest(unittest.TestCase):
+    def setUp(self):
+        self.recognizer = recognize.CommandRecognizer(None, None, "[]", ["hey magic", "hey mirror"])
+
+    @staticmethod
+    def words(phrase, confidence):
+        return [
+            {"word": word, "conf": score}
+            for word, score in zip(phrase.split(), confidence)
+        ]
+
+    def test_uses_exact_agreement_when_each_decoder_is_uncertain_about_a_different_word(self):
+        free = self.words("hey magic", [0.9, 0.6])
+        command = self.words("hey magic", [0.6, 0.9])
+        self.assertFalse(self.recognizer.has_wake(free))
+        self.assertFalse(self.recognizer.has_wake(command))
+        self.assertTrue(self.recognizer.corroborates_wake(free, command))
+
+    def test_rejects_mismatched_wakes_and_insufficient_confidence(self):
+        free = self.words("hey magic", [0.9, 0.6])
+        for phrase, confidence in (
+            ("hey mirror", [0.6, 0.9]),
+            ("hey magic", [0.4, 0.9]),
+            ("hey magic", [0.6, 0.8]),
+            ("hey", [0.9]),
+        ):
+            with self.subTest(phrase=phrase, confidence=confidence):
+                self.assertFalse(self.recognizer.corroborates_wake(free, self.words(phrase, confidence)))
+
+    def test_corroborated_wake_makes_the_command_available_to_the_router(self):
+        transcript = "hey magic open calendar"
+        self.recognizer.commands = Mock()
+        self.recognizer.commands.Result.return_value = json.dumps({
+            "text": transcript, "result": self.words(transcript, [0.6, 0.9, 0.9, 0.9]),
+        })
+        self.recognizer.dictation = Mock()
+        self.recognizer.dictation.AcceptWaveform.return_value = True
+        self.recognizer.dictation.Result.return_value = json.dumps({
+            "text": transcript, "result": self.words(transcript, [0.9, 0.6, 0.9, 0.9]),
+        })
+        self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
+
+
+if __name__ == "__main__":
+    unittest.main()

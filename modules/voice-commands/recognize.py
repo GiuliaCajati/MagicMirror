@@ -5,6 +5,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from array import array
 
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
@@ -12,14 +13,41 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 SAMPLE_RATE = 16000
 BYTES_PER_SECOND = SAMPLE_RATE * 2
 CHUNK_BYTES = 3200  # 100 ms of 16-bit mono audio.
+DEFAULT_MIC_GAIN = 1.0
+MAX_PCM_SAMPLE = 32767
 PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
 ASSISTANT_SECONDS = 20
-YOUTUBE_SEARCH_PROMPTS = {"search", "search for"}
+SEARCH_PROMPTS = {"search", "search for"}
 
 
 def stop_recording(_signal, _frame):
     raise SystemExit(0)
+
+
+def read_microphone_gain():
+    try:
+        gain = float(os.getenv("MM_VOICE_GAIN", str(DEFAULT_MIC_GAIN)))
+        if 1.0 <= gain <= 8.0:
+            return gain
+    except ValueError:
+        pass
+    print("MM_VOICE_GAIN must be between 1 and 8. Using a gain of 1.", file=sys.stderr)
+    return DEFAULT_MIC_GAIN
+
+
+def amplify_audio(audio, gain):
+    if gain == 1.0 or len(audio) % 2:
+        return audio
+    samples = array("h", audio)
+    peak = max(max(samples, default=0), -min(samples, default=0))
+    if peak == 0 or peak >= MAX_PCM_SAMPLE:
+        return audio
+
+    # Leave loud frames unchanged or use less gain so quiet speech can be
+    # boosted without introducing clipping at either end of the PCM range.
+    safe_gain = min(gain, MAX_PCM_SAMPLE / peak)
+    return array("h", (int(sample * safe_gain) for sample in samples)).tobytes()
 
 
 def recorder_command():
@@ -79,6 +107,8 @@ class CommandRecognizer:
 
         free_wake = self.has_wake(free_words)
         command_wake = self.has_wake(command_words)
+        if not (free_wake or command_wake) and self.corroborates_wake(free_words, command_words):
+            free_wake = command_wake = True
         addressed = free_wake or command_wake
         if free_wake:
             request_words = free_words[2:]
@@ -98,8 +128,8 @@ class CommandRecognizer:
 
         request = " ".join(word["word"] for word in request_words)
         constrained_prompt = " ".join(word["word"] for word in command_words[2:]) if command_wake else ""
-        search_prompt = request in YOUTUBE_SEARCH_PROMPTS or (
-            constrained_prompt in YOUTUBE_SEARCH_PROMPTS
+        search_prompt = request in SEARCH_PROMPTS or (
+            constrained_prompt in SEARCH_PROMPTS
             and len(request_words) <= len(constrained_prompt.split())
         )
         if addressed and (not request_words or search_prompt):
@@ -157,12 +187,26 @@ class CommandRecognizer:
             and all(word["conf"] >= 0.7 for word in words[:2])
         )
 
+    def corroborates_wake(self, free_words, command_words):
+        phrase = " ".join(word["word"] for word in free_words[:2])
+        command_phrase = " ".join(word["word"] for word in command_words[:2])
+        if phrase not in self.wake_phrases or phrase != command_phrase:
+            return False
+        # Farther speech can make the decoders uncertain about different words.
+        # Both must hear the exact same wake, and each word needs strong support.
+        return all(
+            min(free["conf"], command["conf"]) >= 0.5
+            and max(free["conf"], command["conf"]) >= 0.85
+            for free, command in zip(free_words[:2], command_words[:2])
+        )
+
 
 def main(model_path, dictation_path, grammar, wake_phrases):
     SetLogLevel(-1)
     model = Model(model_path)
     dictation_model = Model(dictation_path) if dictation_path != model_path else model
     recognizer = CommandRecognizer(model, dictation_model, grammar, wake_phrases)
+    microphone_gain = read_microphone_gain()
     audio_env = os.environ.copy()
     runtime_dir = f"/run/user/{os.getuid()}"
     if os.path.isdir(runtime_dir):
@@ -192,7 +236,7 @@ def main(model_path, dictation_path, grammar, wake_phrases):
                 continue
             if mode == "M":
                 continue
-            result = recognizer.accept(audio)
+            result = recognizer.accept(amplify_audio(audio, microphone_gain))
             if result and (result.get("text") or any(key in result for key in (
                 "preview", "dictation", "assistantQuestion", "assistantTimedOut"
             ))):

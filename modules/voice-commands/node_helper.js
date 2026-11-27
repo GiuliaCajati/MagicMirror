@@ -10,7 +10,7 @@ const { commandGrammar, interpretUtterance, wakePhrases } = require("./command-m
 const { askOllama, searchYouTube } = require("./voice-services.js");
 const { readAssistantSettings } = require("./assistant-settings.js");
 const { askAssistant, speakReply } = require("./assistant-service.js");
-const { publicYouTube } = require("../workout/youtube-browser.js");
+const { publicYouTube: publicBrowser } = require("../workout/youtube-browser.js");
 
 const dataDir = join(__dirname, ".voice-data");
 const python = join(dataDir, ".venv", "bin", "python");
@@ -96,7 +96,7 @@ module.exports = NodeHelper.create({
 	showFeedback (state, text = "") {
 		this.sendSocketNotification("VOICE_FEEDBACK", { state, text });
 		if (!state.endsWith("listening") || this.feedbackState !== state) {
-			publicYouTube.showVoiceStatus(state).catch(() => {});
+			publicBrowser.showVoiceStatus(state).catch(() => {});
 		}
 		this.feedbackState = state;
 	},
@@ -121,29 +121,39 @@ module.exports = NodeHelper.create({
 		const command = localCommand ?? await askOllama(request, MM_OLLAMA_URL, MM_OLLAMA_MODEL, signal);
 		if (!command || signal.aborted) return;
 
-		if (command === "CLOSE_YOUTUBE") {
-			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
-			await publicYouTube.close();
-			return;
+		const action = typeof command === "string" ? command : command.action;
+		switch (action) {
+			case "CLOSE_BROWSER":
+			case "CLOSE_YOUTUBE":
+				this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
+				return publicBrowser.close();
+			case "OPEN_GOOGLE":
+				return publicBrowser.openGoogle();
+			case "SEARCH_GOOGLE":
+				return publicBrowser.openGoogle(command.value);
+			case "OPEN_CHATGPT":
+				return publicBrowser.openChatGPT();
+			case "SEARCH_CURRENT_SITE":
+				return publicBrowser.searchCurrent(command.value);
+			case "PLAY_MEDIA":
+				return publicBrowser.play();
+			case "PLAY_YOUTUBE":
+				return publicBrowser.open(command.value);
 		}
-		if (command.action === "SEARCH_OPEN_YOUTUBE") {
-			await publicYouTube.search(command.value);
-			return;
-		}
-		if (command === "OPEN_YOUTUBE" || command.action === "SEARCH_YOUTUBE" || command.action === "SHOW_YOUTUBE_RESULTS") {
+		if (action === "OPEN_YOUTUBE" || action === "SEARCH_YOUTUBE" || action === "SHOW_YOUTUBE_RESULTS") {
 			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
 			const query = command.value;
-			if (command.action === "SHOW_YOUTUBE_RESULTS" && MM_YOUTUBE_API_KEY) {
+			if (action === "SHOW_YOUTUBE_RESULTS" && MM_YOUTUBE_API_KEY) {
 				const results = await searchYouTube(query, MM_YOUTUBE_API_KEY, signal);
 				if (signal.aborted) return;
 				if (results.length > 0) {
-					await publicYouTube.close();
+					await publicBrowser.close();
 					if (signal.aborted) return;
 					this.sendSocketNotification("VOICE_COMMAND", { action: "YOUTUBE_RESULTS", value: results });
 					return;
 				}
 			}
-			await publicYouTube.open(query);
+			await publicBrowser.open(query);
 			return;
 		}
 		this.sendSocketNotification("VOICE_COMMAND", command);
@@ -283,7 +293,7 @@ module.exports = NodeHelper.create({
 		this.pendingCommand?.abort();
 		this.cancelAssistant();
 		clearTimeout(this.retryTimer);
-		const browserClosed = publicYouTube.close();
+		const browserClosed = publicBrowser.close();
 		if (!this.recognizer) return browserClosed;
 		const recognizerStopped = new Promise((resolve) => {
 			this.recognizer.once("close", resolve);

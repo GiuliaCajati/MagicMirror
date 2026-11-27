@@ -22,8 +22,11 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const load = new Function("require", "module", "__dirname", "process", readFileSync(helperPath, "utf8"));
 	const publicYouTube = {
 		open: vi.fn().mockResolvedValue(undefined),
+		openGoogle: vi.fn().mockResolvedValue(undefined),
+		openChatGPT: vi.fn().mockResolvedValue(undefined),
 		close: vi.fn().mockResolvedValue(undefined),
-		search: vi.fn().mockResolvedValue(undefined),
+		play: vi.fn().mockResolvedValue(undefined),
+		searchCurrent: vi.fn().mockResolvedValue(undefined),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
@@ -184,7 +187,7 @@ describe("voice command services", () => {
 			["VOICE_FEEDBACK", { state: "heard", text: "beginner Pilates" }]
 		]);
 		expect(helper.publicYouTube.showVoiceStatus.mock.calls).toEqual([["listening"], ["search"], ["listening"], ["heard"]]);
-		expect(helper.publicYouTube.search).toHaveBeenCalledExactlyOnceWith("beginner Pilates");
+		expect(helper.publicYouTube.searchCurrent).toHaveBeenCalledExactlyOnceWith("beginner Pilates");
 	});
 
 	it("relaunches the Electron desktop once when restart is repeated", async () => {
@@ -290,17 +293,37 @@ describe("voice command services", () => {
 		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
 	});
 
-	it("routes a wake-addressed short search straight to the open tab even with an API key", async () => {
+	it("routes a wake-addressed short search to the browser context even with an API key", async () => {
 		const helper = setupHelper();
 		vi.stubEnv("MM_YOUTUBE_API_KEY", "test-key");
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 		const query = "20-minute beginner Pilates & stretching";
 		await helper.handleUtterance({ text: `search for ${query}` });
-		expect(helper.publicYouTube.search).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.searchCurrent).not.toHaveBeenCalled();
 		await helper.handleUtterance({ dictation: `search for ${query}` });
-		expect(helper.publicYouTube.search).toHaveBeenCalledExactlyOnceWith(query);
+		expect(helper.publicYouTube.searchCurrent).toHaveBeenCalledExactlyOnceWith(query);
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("handles Google, ChatGPT, and general play phrases locally when Ollama is unavailable", async () => {
+		const helper = setupHelper();
+		const fetchMock = vi.fn().mockRejectedValue(new Error("Connection refused"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await helper.handleUtterance({ dictation: "open google" });
+		await helper.handleUtterance({ dictation: "look up New York pizza & pasta" });
+		await helper.handleUtterance({ dictation: "open chat g p t" });
+		await helper.handleUtterance({ dictation: "play" });
+		await helper.handleUtterance({ dictation: "play Ella Fitzgerald on YouTube" });
+		await helper.handleUtterance({ dictation: "back to the mirror" });
+
+		expect(helper.publicYouTube.openGoogle.mock.calls).toEqual([[], ["New York pizza & pasta"]]);
+		expect(helper.publicYouTube.openChatGPT).toHaveBeenCalledTimes(1);
+		expect(helper.publicYouTube.play).toHaveBeenCalledExactlyOnceWith();
+		expect(helper.publicYouTube.open).toHaveBeenCalledExactlyOnceWith("Ella Fitzgerald");
+		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

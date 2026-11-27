@@ -5,9 +5,18 @@ const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 
+const YOUTUBE_ORIGIN = "https://www.youtube.com";
+const GOOGLE_ORIGINS = new Set(["https://www.google.com", "https://google.com", "https://consent.google.com"]);
+
 function youtubePage (query) {
 	const page = new URL(query ? "https://www.youtube.com/results" : "https://www.youtube.com/");
 	if (query) page.searchParams.set("search_query", query);
+	return page;
+}
+
+function googlePage (query) {
+	const page = new URL(query ? "https://www.google.com/search" : "https://www.google.com/");
+	if (query) page.searchParams.set("q", query);
 	return page;
 }
 
@@ -23,6 +32,13 @@ function submitYouTubeForm (query) {
 	field.dispatchEvent(new Event("input", { bubbles: true }));
 	form.requestSubmit();
 	return true;
+}
+
+function resumeYouTubeVideo () {
+	if (location.origin !== "https://www.youtube.com") return;
+	if (location.pathname !== "/watch" && !location.pathname.startsWith("/shorts/")) return;
+	const video = document.querySelector("video.html5-main-video");
+	if (video?.paused) video.play().catch(() => {});
 }
 
 function showYouTubeVoiceStatus (state) {
@@ -85,8 +101,9 @@ function browserEnvironment (inherited) {
 }
 
 class ChromiumSession {
-	constructor (child) {
+	constructor (child, initialUrl) {
 		this.child = child;
+		this.initialUrl = initialUrl;
 		this.input = child.stdio[3];
 		this.output = child.stdio[4];
 		this.pending = new Map();
@@ -161,18 +178,43 @@ class ChromiumSession {
 				?? pages[0];
 			if (!target) await delay(200);
 		}
-		if (!target) throw new Error("Chromium did not open a YouTube tab");
+		if (!target) throw new Error("Chromium did not open a browser tab");
 		this.targetId = target.targetId;
 		return target;
 	}
 
 	async show (url, useSearchForm) {
-		const target = await this.getPage(url);
+		return this.showPage(await this.getPage(url), url, useSearchForm);
+	}
+
+	async searchCurrent (query) {
+		const youtubeResults = youtubePage(query).href;
+		const target = await this.getPage(youtubeResults);
+		const tabUrl = target.url && target.url !== "about:blank" ? target.url : this.initialUrl;
+		const onGoogle = GOOGLE_ORIGINS.has(URL.parse(tabUrl)?.origin);
+		return this.showPage(target, onGoogle ? googlePage(query).href : youtubeResults, !onGoogle);
+	}
+
+	async play () {
+		const homePage = youtubePage().href;
+		const target = await this.getPage(homePage);
+		const current = URL.parse(target.url);
+		if (current?.origin !== YOUTUBE_ORIGIN) return this.showPage(target, homePage);
+		await this.send("Target.activateTarget", { targetId: target.targetId });
+		if (current.pathname !== "/watch" && !current.pathname.startsWith("/shorts/")) return;
+		await this.withPageSession(target.targetId, (sessionId) => this.send("Runtime.evaluate", {
+			expression: `(${resumeYouTubeVideo.toString()})()`,
+			userGesture: true
+		}, sessionId));
+	}
+
+	async showPage (target, url, useSearchForm) {
 		const { targetId } = target;
 		await this.send("Target.activateTarget", { targetId });
 		if (target.url === url) return;
 		await this.withPageSession(targetId, async (sessionId) => {
-			const query = useSearchForm && new URL(url).searchParams.get("search_query");
+			const query = useSearchForm && URL.parse(target.url)?.origin === YOUTUBE_ORIGIN
+				&& new URL(url).searchParams.get("search_query");
 			if (query && await this.submitSearch(query, sessionId).catch(() => false)) return;
 			const { errorText } = await this.send("Page.navigate", { url }, sessionId);
 			if (errorText) throw new Error(errorText);
@@ -233,7 +275,7 @@ class YouTubeBrowser {
 
 		const run = async (executable) => {
 			const child = this.launch(executable, args, { env, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-			const session = new ChromiumSession(child);
+			const session = new ChromiumSession(child, url);
 			await once(child, "spawn");
 			return session;
 		};
@@ -245,8 +287,19 @@ class YouTubeBrowser {
 		}
 	}
 
-	async open (query) {
-		const url = youtubePage(query).href;
+	open (query) {
+		return this.openPage(youtubePage(query).href);
+	}
+
+	openGoogle (query) {
+		return this.openPage(googlePage(query).href);
+	}
+
+	openChatGPT () {
+		return this.openPage("https://chatgpt.com/");
+	}
+
+	async openPage (url) {
 		if (this.closing) await this.closing;
 		if (!this.current) {
 			const launching = this.start(url);
@@ -271,16 +324,33 @@ class YouTubeBrowser {
 		if (launching !== this.current) return;
 		if (session.closed) {
 			await this.close();
-			return this.open(query);
+			return this.openPage(url);
 		}
-		return this.navigate(launching, session, url);
+		return this.navigate(launching, session, () => session.show(url));
 	}
 
 	async search (query) {
 		const launching = this.current;
 		if (!launching) return;
 		const session = await launching;
-		return this.navigate(launching, session, youtubePage(query).href, true);
+		return this.navigate(launching, session, () => session.show(youtubePage(query).href, true));
+	}
+
+	searchCurrent (query) {
+		return this.openOrUseCurrent(youtubePage(query).href, (session) => session.searchCurrent(query));
+	}
+
+	play () {
+		return this.openOrUseCurrent(youtubePage().href, (session) => session.play());
+	}
+
+	async openOrUseCurrent (url, action) {
+		const launching = this.current;
+		if (!launching) return this.openPage(url);
+		const session = await launching;
+		if (launching !== this.current) return;
+		if (session.closed) return this.openPage(url);
+		return this.navigate(launching, session, () => action(session));
 	}
 
 	async showVoiceStatus (state) {
@@ -290,6 +360,9 @@ class YouTubeBrowser {
 		this.voiceStatusUpdate = update;
 		const session = await launching;
 		if (launching !== this.current || session.closed || !session.targetId) return;
+		const { targetInfo } = await session.send("Target.getTargetInfo", { targetId: session.targetId });
+		if (URL.parse(targetInfo?.url ?? "")?.origin !== YOUTUBE_ORIGIN) return;
+		if (this.voiceStatusUpdate !== update || launching !== this.current) return;
 		await session.withPageSession(session.targetId, (sessionId) => {
 			if (this.voiceStatusUpdate !== update || launching !== this.current) return;
 			return session.send("Runtime.evaluate", {
@@ -298,9 +371,9 @@ class YouTubeBrowser {
 		});
 	}
 
-	navigate (launching, session, url, useSearchForm = false) {
+	navigate (launching, session, show) {
 		const navigation = this.navigation.then(() => {
-			if (launching === this.current && !session.closed) return session.show(url, useSearchForm);
+			if (launching === this.current && !session.closed) return show();
 		});
 		this.navigation = navigation.catch(() => {});
 		return navigation;
