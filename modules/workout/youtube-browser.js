@@ -11,6 +11,20 @@ function youtubePage (query) {
 	return page;
 }
 
+// This function runs in the managed Chromium tab, where YouTube can handle
+// the form submission without reloading the entire document.
+function submitYouTubeForm (query) {
+	if (location.origin !== "https://www.youtube.com") return false;
+	const fields = document.querySelectorAll('form[action="/results"] input[name="search_query"]');
+	const field = Array.from(fields).find((input) => !input.disabled && input.getClientRects().length);
+	if (!field?.form) return false;
+	const form = field.form;
+	field.value = query;
+	field.dispatchEvent(new Event("input", { bubbles: true }));
+	form.requestSubmit();
+	return true;
+}
+
 function browserEnvironment (inherited) {
 	const env = { ...inherited };
 	env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
@@ -114,11 +128,21 @@ class ChromiumSession {
 		if (target.url === url) return;
 		const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
 		try {
+			const query = new URL(url).searchParams.get("search_query");
+			if (query && await this.submitSearch(query, sessionId).catch(() => false)) return;
 			const { errorText } = await this.send("Page.navigate", { url }, sessionId);
 			if (errorText) throw new Error(errorText);
 		} finally {
 			if (!this.closed) await this.send("Target.detachFromTarget", { sessionId });
 		}
+	}
+
+	async submitSearch (query, sessionId) {
+		const { result } = await this.send("Runtime.evaluate", {
+			expression: `(${submitYouTubeForm.toString()})(${JSON.stringify(query)})`,
+			returnByValue: true
+		}, sessionId);
+		return result?.value === true;
 	}
 
 	async close () {

@@ -12,6 +12,7 @@ SAMPLE_RATE = 16000
 BYTES_PER_SECOND = SAMPLE_RATE * 2
 CHUNK_BYTES = 3200  # 100 ms of 16-bit mono audio.
 FOLLOWUP_SECONDS = 7
+YOUTUBE_SEARCH_PROMPTS = {"search", "search for"}
 
 
 def stop_recording(_signal, _frame):
@@ -40,6 +41,7 @@ class CommandRecognizer:
         self.dictation.SetWords(True)
         self.total_bytes = 0
         self.followup_until = 0
+        self.search_followup = False
 
     def accept(self, chunk):
         self.total_bytes += len(chunk)
@@ -61,6 +63,7 @@ class CommandRecognizer:
 
         free_wake = self.has_wake(free_words)
         command_wake = self.has_wake(command_words)
+        addressed = free_wake or command_wake
         if free_wake:
             request_words = free_words[2:]
         elif command_wake:
@@ -76,12 +79,26 @@ class CommandRecognizer:
         if command_wake:
             result["text"] = " ".join(word["word"] for word in command_words)
             result["result"] = command_words
-        result["dictation"] = " ".join(word["word"] for word in request_words)
-        result["dictationWords"] = request_words
-        if (free_wake or command_wake) and not request_words:
+
+        request = " ".join(word["word"] for word in request_words)
+        constrained_prompt = " ".join(word["word"] for word in command_words[2:]) if command_wake else ""
+        search_prompt = request in YOUTUBE_SEARCH_PROMPTS or (
+            constrained_prompt in YOUTUBE_SEARCH_PROMPTS
+            and len(request_words) <= len(constrained_prompt.split())
+        )
+        if addressed and (not request_words or search_prompt):
             self.followup_until = self.total_bytes + FOLLOWUP_SECONDS * BYTES_PER_SECOND
-        elif request_words or result["text"]:
+            self.search_followup = search_prompt
+            result["dictation"] = ""
+            return result
+
+        result["dictation"] = request
+        result["dictationWords"] = request_words
+        if not addressed and self.search_followup and request:
+            result["searchContinuation"] = True
+        if addressed or request_words or result["text"]:
             self.followup_until = 0
+            self.search_followup = False
         return result
 
     def has_wake(self, words):

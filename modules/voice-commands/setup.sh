@@ -40,4 +40,11 @@ install_model () (
 install_model vosk-model-small-en-us-0.15 "$data_dir/model"
 install_model vosk-model-en-us-0.22-lgraph "$data_dir/dictation-model"
 
+# Shorten the pauses used when the decoder is uncertain. Keep the stock
+# threshold for confident words and preserve local overrides.
+sed -i \
+	-e 's/^--endpoint\.rule3\.min-trailing-silence=1\.0$/--endpoint.rule3.min-trailing-silence=0.65/' \
+	-e 's/^--endpoint\.rule4\.min-trailing-silence=2\.0$/--endpoint.rule4.min-trailing-silence=1.25/' \
+	"$data_dir/dictation-model/conf/model.conf"
+
 echo "Voice commands are installed. Restart MagicMirror as the desktop user."

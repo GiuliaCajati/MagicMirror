@@ -60,6 +60,7 @@ const spokenCommands = [
 	...Array.from(fixedPhrases.values()).flat(),
 	...systemPhrases.keys(),
 	...resultPhrases.flat(),
+	"search", "search for",
 	...openEndedPrefixes.map((prefix) => `${prefix} [unk]`)
 ].filter((phrase) => !/\d/.test(phrase));
 for (const wake of wakePhrases) {
@@ -143,10 +144,14 @@ function recoverDictatedArgument (text, words = [], dictationWords = []) {
 	return { action: openEnded.action, value };
 }
 
-function interpretUtterance ({ text, result, dictation, dictationWords }) {
+function interpretUtterance ({ text, result, dictation, dictationWords, searchContinuation }) {
 	if (dictation === undefined) {
 		const constrained = text ? matchCommand(text, result) : null;
 		return { command: legacyActions.includes(constrained) ? constrained : null };
+	}
+	if (searchContinuation) {
+		const value = dictation.trim();
+		return { command: value ? { action: "SEARCH_OPEN_YOUTUBE", value } : null };
 	}
 	const request = spokenRequest(dictation);
 	const systemCommand = systemPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));

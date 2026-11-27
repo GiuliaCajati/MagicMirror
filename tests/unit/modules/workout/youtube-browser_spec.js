@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import WorkoutBrowser from "../../../../modules/workout/youtube-browser";
 
@@ -15,9 +16,10 @@ const env = { XDG_RUNTIME_DIR: "/run/user/1000", WAYLAND_DISPLAY: "wayland-1" };
  * Simulate a Chromium process and its two private DevTools streams.
  * @param {string} url Initial browser URL.
  * @param {Array<object>} requests Captured DevTools commands.
+ * @param {(expression: string) => boolean} evaluate Evaluate a request in the simulated tab.
  * @returns {EventEmitter} The simulated child.
  */
-function makeChromium (url, requests) {
+function makeChromium (url, requests, evaluate = () => false) {
 	const child = new EventEmitter();
 	const input = new PassThrough();
 	const output = new PassThrough();
@@ -35,6 +37,7 @@ function makeChromium (url, requests) {
 			listed = true;
 		}
 		if (request.method === "Target.attachToTarget") result = { sessionId: "youtube-session" };
+		if (request.method === "Runtime.evaluate") result = { result: { value: evaluate(request.params.expression) } };
 		if (request.method === "Page.navigate") youtubeTab.url = request.params.url;
 		const reply = `${JSON.stringify({ id: request.id, result })}\0`;
 		output.write(reply.slice(0, 4));
@@ -103,6 +106,27 @@ describe("public YouTube Chromium launcher", () => {
 		await browser.close();
 		await browser.search(query);
 		expect(launch).toHaveBeenCalledTimes(1);
+	});
+
+	it("fills and submits the loaded YouTube search form without a page navigation", async () => {
+		const requests = [];
+		const form = { requestSubmit: vi.fn() };
+		const field = { form, getClientRects: () => [{}], dispatchEvent: vi.fn() };
+		const evaluate = (expression) => runInNewContext(expression, {
+			location: { origin: "https://www.youtube.com" },
+			document: { querySelectorAll: () => [field] },
+			Event
+		});
+		const launch = vi.fn(() => makeChromium(homePage, requests, evaluate));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.open();
+		const quotedQuery = "beginner \"Pilates\" & mobility";
+		await browser.search(quotedQuery);
+		expect(field.value).toBe(quotedQuery);
+		expect(field.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "input", bubbles: true }));
+		expect(form.requestSubmit).toHaveBeenCalledTimes(1);
+		expect(requests.map(({ method }) => method)).not.toContain("Page.navigate");
+		await browser.close();
 	});
 
 	it("falls back to chromium-browser if the chromium executable is absent", async () => {

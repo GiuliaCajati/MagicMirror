@@ -123,4 +123,11 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text: "hey magic reboot", dictation: "do not reboot" }).command).toBeNull();
 		expect(interpretUtterance({ text: "hey magic restart", dictation: "restart the video" }).command).toBeNull();
 	});
+
+	it("uses a separate search follow-up as the query", () => {
+		const dictation = "beginner Pilates without equipment";
+		expect(interpretUtterance({ dictation, searchContinuation: true }).command)
+			.toEqual({ action: "SEARCH_OPEN_YOUTUBE", value: dictation });
+		expect(interpretUtterance({ text: dictation }).command).toBeNull();
+	});
 });

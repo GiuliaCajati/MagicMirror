@@ -45,6 +45,8 @@ Voice playback controls apply to the mirror's embedded YouTube workout player. V
 
 The workout panel's **Open YouTube** button uses the same window as the voice command. The Pi must have `chromium` or `chromium-browser` installed. Chromium opens public YouTube in an incognito window with its own data directory at `~/.config/magicmirror-public-youtube`. Keep this window signed out. Use your usual browser for signed-in viewing.
 
+With YouTube open, say **“Hey Magic, search for”** and then say the title on its own within seven seconds. You can also say the whole request together. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay.
+
 Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
 
 The existing `url` and `smileUrl` settings supply the default and smile workouts. To add spoken names, add a `savedWorkouts` object to the workout module's config. Set each property to an existing YouTube video or playlist URL. For example, setting a property named `morning Pilates` makes it available with “Hey Magic, play my morning Pilates.”
