@@ -35,7 +35,7 @@ Restart MagicMirror and say **Hey Magic, help**. Piper uses the Lessac English v
 
 ### Hearing the wake phrase across the room
 
-The existing Vosk decoders can corroborate the exact wake phrase when one of them is unsure about a word. Check `wpctl status` on the Pi and confirm the reSpeaker is the default **source**. Use the on-screen transcript to test from where you stand.
+From where you normally stand, say **Hey Magic** by itself and look for **Listening…** before giving a command. The existing local Vosk decoders can confirm the wake phrase when they agree on the wake words and their timing. Check `wpctl status` on the Pi to confirm the reSpeaker is the default **source**.
 
 If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
@@ -55,7 +55,9 @@ Say **Volume up**, **Make it quieter**, **Set the volume to fifty percent**, **M
 
 The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.
 
-Say **Open calendar**, then **What’s next?**, **What’s on today?**, or **What’s on Friday?** After an answer, you can say just the next day you want to check. The calendar reads from the existing feed. **How’s the weather?**, **What’s the high today?**, and **Will it rain today?** use the mirror’s weather data. After a weather answer, **What about tomorrow?** keeps the same subject.
+Say **Day view** or **Week view** to open today or this week. You can also say **Show next week**, **Day view for December third**, or **Show the week of December third**. **Open calendar**, **What’s next?**, and **What’s on Friday?** still work. After an answer, you can say just the next date you want to check. The calendar reads from the existing feed.
+
+**How’s the weather?**, **What’s the high today?**, and **Will it rain today?** use the mirror’s weather data. After a weather answer, **What about tomorrow?** keeps the same subject.
 
 You can say **Restart the mirror** when using Electron or PM2, and **Reboot** still uses the Pi desktop user’s existing system permissions.
 
@@ -84,7 +86,7 @@ node --run calendar:check
 
 Run the commands as the Pi desktop user while the desktop is running. You can use its terminal or an SSH session for the same user. Enter the **MagicMirror** project ID and the exact Google account and calendar you selected. Chromium opens a private window on the Pi screen for Google consent. Keep it open until it reports the authorization result. The command stores the refresh token in `~/.config/magicmirror/google/token.json`. The check verifies write access without changing events. Restart MagicMirror using your usual launcher after the check passes.
 
-Say **Hey Magic, add spin class tomorrow from six to seven PM** or **Hey Magic, move tomorrow’s spin class to eight PM**. The mirror uses New York time, asks when details are missing or multiple events match, and reads back the proposed change for confirmation. Moving a recurring event updates only the selected occurrence and keeps its duration. After Google saves the change, the mirror reports success and refetches the configured feeds. Google may take time to publish that change to the displayed calendar feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
+Say **Hey Magic, add spin class on December third at six PM**, or start with **Add an event** and answer the prompts. You can give a weekday, a date like **December third** or **twelve slash three**, or a relative date like **tomorrow**. Include a year when you need a specific one. The mirror uses New York time and reads back the proposed change for confirmation. **Move tomorrow’s spin class to eight PM** preserves the duration and updates only the selected occurrence of a recurring event. After Google saves a change, the mirror reports success and refetches the configured feeds. Google may take time to publish that change to the displayed calendar feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
 
 ## Optional assistant and YouTube API search
 

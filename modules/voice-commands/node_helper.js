@@ -14,7 +14,7 @@ const { askAssistant, playChime, speakReply } = require("./assistant-service.js"
 const { publicYouTube: publicBrowser } = require("../workout/youtube-browser.js");
 const { youtubePanel } = require("../workout/youtube-panel.js");
 const { normalizeEvents } = require("../calendar-panel/calendar-utils.js");
-const { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent } = require("../calendar-panel/calendar-voice.js");
+const { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent, resolveCalendarDay } = require("../calendar-panel/calendar-voice.js");
 const { durationLabel, timerDuration, weatherAnswer } = require("./mirror-answers.js");
 
 
@@ -35,7 +35,7 @@ const videoActions = {
 };
 const screenHelp = {
 	home: ["OPEN_CALENDAR", "WEATHER_NOW", "OPEN_YOUTUBE", "OPEN_GOOGLE", "START_WORKOUT", "SET_TIMER"],
-	calendar: ["CALENDAR_NEXT", "CALENDAR_TOMORROW", "CALENDAR_DAY", ...calendarEditActions, "CLOSE_CALENDAR"],
+	calendar: ["CALENDAR_WEEK_VIEW", "CALENDAR_DAY_VIEW", "CALENDAR_NEXT", "CALENDAR_NEXT_WEEK_VIEW", "CALENDAR_TOMORROW", "CALENDAR_DAY", ...calendarEditActions, "CLOSE_CALENDAR"],
 	workout: ["PAUSE_WORKOUT", "WORKOUT_VOLUME_UP", "SET_TIMER", "RESUME_WORKOUT", "WORKOUT_VOLUME_DOWN", "STOP_WORKOUT"],
 	google: ["TYPE_TEXT", "SEARCH_CURRENT_SITE", "SCROLL_DOWN", "SEARCH_LAST_YOUTUBE", "CLOSE_BROWSER"],
 	chatgpt: ["TYPE_TEXT", "CLOSE_BROWSER"],
@@ -152,7 +152,7 @@ module.exports = NodeHelper.create({
 		if (utterance.dialogueContinuation && !turn) return;
 		const { command: decoded, request } = interpretUtterance(utterance);
 		const day = !decoded && request && calendarDayRequest(request);
-		const command = decoded ?? (day && normalizeSpeech(request) !== day ? { action: "CALENDAR_DAY", value: day } : null);
+		const command = decoded ?? (day && !resolveCalendarDay(request) ? { action: "CALENDAR_DAY", value: day } : null);
 		const action = command?.action ?? command;
 		const commandTurn = utterance.dialogueContinuation && isCommandTurn(turn);
 		if (commandTurn && (!command || wakeOnlyActions.has(action))) return;
@@ -309,8 +309,12 @@ module.exports = NodeHelper.create({
 				await publicBrowser.close();
 				if (signal.aborted) return;
 				this.sendSocketNotification("VOICE_COMMAND", action);
-				if (conversational) return this.listenForCalendar("Calendar’s open. Ask what’s next or name a day.", signal);
+				if (conversational) return this.listenForCalendar("Calendar’s open. Say day view, week view, or ask what’s next.", signal);
 				return;
+			case "CALENDAR_DAY_VIEW":
+			case "CALENDAR_WEEK_VIEW":
+			case "CALENDAR_NEXT_WEEK_VIEW":
+				return this.showCalendarView(action === "CALENDAR_DAY_VIEW" ? "day" : "week", action === "CALENDAR_NEXT_WEEK_VIEW" ? "next week" : value, signal);
 			case "CALENDAR_NEXT":
 			case "CALENDAR_TOMORROW":
 			case "CALENDAR_DAY":
@@ -418,6 +422,25 @@ module.exports = NodeHelper.create({
 		return this.ask(message, answer, signal, retry, true);
 	},
 
+	async showCalendarView (view, requestedDate, signal) {
+		const relativeWeek = view === "week" && normalizeSpeech(requestedDate ?? "").match(/^(this|next|last) week$/)?.[1];
+		const date = resolveCalendarDay(relativeWeek ? "today" : requestedDate || "today");
+		if (!date) {
+			return this.ask("Which date? Say a weekday, or a date like December third.",
+				(answer, nextSignal) => this.showCalendarView(view, answer, nextSignal), signal);
+		}
+		if (relativeWeek === "next") date.add(1, "week");
+		if (relativeWeek === "last") date.subtract(1, "week");
+
+		await publicBrowser.close();
+		if (signal.aborted) return;
+		this.weatherTopic = null;
+		this.calendarTopic = Date.now();
+		this.sendSocketNotification("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view, date: date.format("YYYY-MM-DD") } });
+		const period = view === "day" ? date.format("dddd, MMMM D") : `the week of ${date.day(0).format("MMMM D")}`;
+		return this.listenForCalendar(`Showing ${period}.`, signal);
+	},
+
 	readCalendar (day, signal) {
 		this.weatherTopic = null;
 		this.calendarTopic = Date.now();
@@ -426,9 +449,11 @@ module.exports = NodeHelper.create({
 
 	listenForCalendar (message, signal) {
 		return this.listenForCommands(message, signal, (answer, nextSignal) => {
+			const view = normalizeSpeech(answer);
+			if (view === "day" || view === "week") return this.showCalendarView(view, undefined, nextSignal);
 			const day = calendarDayRequest(answer);
 			if (day) return this.readCalendar(day, nextSignal);
-			return this.listenForCalendar("Say a day, or ask what’s next.", nextSignal);
+			return this.listenForCalendar("Say a date, ask what’s next, or say day view or week view.", nextSignal);
 		});
 	},
 

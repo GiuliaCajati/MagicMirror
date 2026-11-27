@@ -10,8 +10,13 @@ const { choiceNumber, normalizeSpeech, spokenNumber } = require("../voice-comman
 const calendarZone = "America/New_York";
 const weekdays = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 const dayWords = `(?:the )?day after tomorrow|today|tomorrow|(?:(?:this|next) )?(?:${weekdays.join("|")})`;
-const dayPattern = new RegExp(`\\b(?:on )?(${dayWords})$`, "i");
+const relativeDay = new RegExp(`^(?:${dayWords})$`, "i");
 const possessiveDay = new RegExp(`^(${dayWords})(?:['’]s| s|s)\\s+`, "i");
+const monthNames = "January February March April May June July August September October November December".split(" ");
+const months = new Map(monthNames.flatMap((name, index) => [[name.toLowerCase(), index], [name.slice(0, 3).toLowerCase(), index]]));
+const firstOrdinals = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(" ");
+const ordinals = [...firstOrdinals, ...firstOrdinals.slice(0, 9).map((word) => `twenty ${word}`), "thirtieth", "thirty first"];
+const datePrompt = "What date? Say tomorrow, a weekday, or a month and day like December third.";
 const affirmations = new Set(["yes", "confirm", "yes please", "go ahead", "that s right", "that is right", "yes that s right"]);
 const writableRoles = ["writer", "owner", "writerWithoutPrivateAccess"];
 const calendarInfo = "/events?maxResults=1&fields=summary,timeZone,accessRole";
@@ -160,25 +165,109 @@ async function checkGoogleCalendar (config) {
 	return { name: calendar.name, role };
 }
 
-function parseDay (value, zone, now = Date.now()) {
+function normalizeDateSpeech (value) {
+	return normalizeSpeech(value.replace(/\//g, " slash ").replace(/(?<=\d)\s*-\s*(?=\d)/g, " dash "));
+}
+
+function dateNumber (phrase) {
+	const numeric = phrase.match(/^(\d{1,2})(?:st|nd|rd|th)?$/);
+	if (numeric) return Number(numeric[1]);
+	const ordinal = ordinals.indexOf(phrase);
+	return ordinal >= 0 ? ordinal + 1 : spokenNumber(phrase);
+}
+
+function dateYear (phrase) {
+	if (!phrase) return undefined;
+	if (/^\d{4}$/.test(phrase)) return Number(phrase);
+	const spoken = phrase.match(/^(nineteen|twenty|two thousand)(?: (?:and )?(.+))?$/);
+	if (!spoken || (!spoken[2] && spoken[1] !== "two thousand")) return null;
+	const end = spoken[2] ? spokenNumber(spoken[2].replace(/^(?:oh|o|zero) /, "")) : 0;
+	if (end === null || end > 99) return null;
+	return (spoken[1] === "nineteen" ? 1900 : 2000) + end;
+}
+
+function calendarDateParts (value) {
+	const phrase = normalizeDateSpeech(value).replace(/^(?:on|for) /, "");
+	if (relativeDay.test(phrase)) return { phrase };
+	const parts = phrase.split(/ (?:slash|dash) /);
+	if (parts.length > 1 && parts.length <= 3) {
+		const iso = parts.length === 3 && /^\d{4}$/.test(parts[0]);
+		const [month, day, year] = iso ? [parts[1], parts[2], parts[0]] : parts;
+		const monthIndex = dateNumber(month);
+		const date = dateNumber(day);
+		const fullYear = dateYear(year);
+		if (monthIndex !== null && date !== null && fullYear !== null) return { month: monthIndex - 1, date, year: fullYear };
+	}
+	const words = phrase.replace(/^the /, "").split(" ");
+	const monthPosition = words.findIndex((word) => months.has(word));
+	if (monthPosition < 0) return null;
+	const month = months.get(words[monthPosition]);
+	if (monthPosition > 0) {
+		const date = dateNumber(words.slice(0, monthPosition).join(" ").replace(/ of$/, ""));
+		const year = dateYear(words.slice(monthPosition + 1).join(" "));
+		return date !== null && year !== null ? { month, date, year } : null;
+	}
+	const rest = words.slice(words[1] === "the" ? 2 : 1);
+	for (const length of [2, 1]) {
+		const date = dateNumber(rest.slice(0, length).join(" "));
+		const year = dateYear(rest.slice(length).join(" "));
+		if (date !== null && year !== null) return { month, date, year };
+	}
+	return null;
+}
+
+function resolveCalendarDay (value, zone = calendarZone, now = Date.now()) {
+	if (typeof value !== "string") return null;
+	const parts = calendarDateParts(value);
+	if (!parts) return null;
 	const day = (zone ? moment.tz(now, zone) : moment(now)).startOf("day");
-	const phrase = normalizeSpeech(value).replace(/^on /, "");
-	if (phrase === "today") return day;
-	if (phrase === "tomorrow") return day.add(1, "day");
-	if (phrase.endsWith("day after tomorrow")) return day.add(2, "days");
-	const weekday = weekdays.indexOf(phrase.replace(/^(?:this|next) /, ""));
-	if (weekday < 0) return null;
-	const offset = (weekday - day.day() + 7) % 7;
-	return day.add(offset || (phrase.startsWith("next ") ? 7 : 0), "day");
+	if (parts.phrase) {
+		const { phrase } = parts;
+		if (phrase === "today") return day;
+		if (phrase === "tomorrow") return day.add(1, "day");
+		if (phrase.endsWith("day after tomorrow")) return day.add(2, "days");
+		const weekday = weekdays.indexOf(phrase.replace(/^(?:this|next) /, ""));
+		const offset = (weekday - day.day() + 7) % 7;
+		return day.add(offset || (phrase.startsWith("next ") ? 7 : 0), "day");
+	}
+	const { month, date, year } = parts;
+	const buildDate = (selectedYear) => zone ? moment.tz([selectedYear, month, date], zone) : moment([selectedYear, month, date]);
+	if (year !== undefined) {
+		const explicit = buildDate(year);
+		return year >= 1 && explicit.isValid() ? explicit : null;
+	}
+	if (!moment.utc([2000, month, date]).isValid()) return null;
+	// A date without a year means the next occurrence, including February 29.
+	for (let candidate = day.year(); candidate <= day.year() + 8; candidate++) {
+		const explicit = buildDate(candidate);
+		if (explicit.isSameOrAfter(day)) return explicit;
+	}
+	return null;
+}
+
+function calendarDateAtEnd (value) {
+	for (const { index } of value.matchAll(/\S+/g)) {
+		const text = value.slice(index);
+		if (calendarDateParts(text)) return { index, text };
+		const fragment = /^on /i.test(text) && calendarDateFragment(text);
+		if (fragment) return { index, text, fragment };
+	}
+	return null;
+}
+
+function calendarDateFragment (value) {
+	const phrase = normalizeDateSpeech(value).replace(/^(?:on |for )?(?:the )?/, "");
+	if (months.has(phrase)) return { month: months.get(phrase) };
+	const number = dateNumber(phrase);
+	return number >= 1 && number <= 31 ? { number } : null;
 }
 
 function calendarDayRequest (value) {
-	const phrase = normalizeSpeech(value)
+	const phrase = normalizeDateSpeech(value)
 		.replace(/^whats /, "what s ")
 		.replace(/^(?:what(?: s| is)? on(?: (?:my|the) calendar)?|what do i have|do i have anything(?: on)?|anything on|am i free(?: on)?|(?:what|how) about|(?:show|read) (?:me )?(?:(?:my|the) )?(?:calendar|schedule)(?: for)?|(?:calendar|schedule|events)(?: for)?) /, "")
 		.replace(/ (?:on (?:my|the) calendar|please)$/, "");
-	const day = phrase.match(dayPattern);
-	return day?.index === 0 ? day[1] : null;
+	return resolveCalendarDay(phrase) ? phrase.replace(/^(?:on|for) /, "") : null;
 }
 
 function parseMeridiem (period) {
@@ -222,22 +311,25 @@ function splitEventRequest (request, zone) {
 	const timeMarkers = [...title.matchAll(/\b(at|around|from) /gi)].reverse();
 	for (const at of timeMarkers) {
 		const value = title.slice(at.index + at[0].length);
-		const suffix = value.match(dayPattern);
+		const suffix = calendarDateAtEnd(value);
 		const spokenTime = suffix ? value.slice(0, suffix.index).trim() : value;
 		const range = at[1].toLowerCase() === "from" && parseRange(spokenTime);
 		const time = range ? range.time : parseTime(spokenTime);
 		const before = title.slice(0, at.index).trim();
-		if (range || time || leadingDate || before.match(dayPattern)) {
+		if (range || time || leadingDate || calendarDateAtEnd(before)) {
 			timing = range || { time, hasEndTime: at[1].toLowerCase() === "from" };
-			title = before + (suffix ? ` ${suffix[0]}` : "");
+			title = `${before}${suffix ? ` ${suffix.text}` : ""}`.trim();
 			break;
 		}
 	}
-	const match = title.match(dayPattern);
-	const date = leadingDate?.[1] ?? match?.[1];
+	const lastDate = calendarDateAtEnd(title);
+	const date = leadingDate?.[1] ?? lastDate?.text;
+	const day = date ? resolveCalendarDay(date, zone) : null;
 	return {
-		title: (match ? title.slice(0, match.index) : title).replace(/^(?:called|named|titled)\s+/i, "").trim(),
-		day: date ? parseDay(date, zone) : null,
+		title: (lastDate ? title.slice(0, lastDate.index) : title).replace(/^(?:called|named|titled)\s+/i, "").trim(),
+		day,
+		dateFragment: lastDate?.fragment,
+		invalidDate: Boolean(date && !day && !lastDate?.fragment),
 		...timing
 	};
 }
@@ -274,7 +366,8 @@ function timeOnDay (day, time, zone) {
 }
 
 function dateAndTime (time) {
-	return time.format("dddd, MMMM D, [at] h:mm A");
+	const year = time.year() !== moment.tz(time.tz()).year() ? ", YYYY" : "";
+	return time.format(`dddd, MMMM D${year}, [at] h:mm A`);
 }
 
 function timeRangeLabel (start, end) {
@@ -388,7 +481,12 @@ async function editEvent (action, value, { ask, reply, commit, refresh }, signal
 	};
 
 	const askDetails = async (field, draft, activeSignal, question) => {
-		const prompts = { title: "What is the event called?", day: moving ? "Which day is the event now?" : "What day?", time: "What time?", endTime: "What time should it end?" };
+		const prompts = { title: "What is the event called?", day: moving ? `Which date is the event on now? ${datePrompt.replace("What date? ", "")}` : datePrompt, time: "What time?", endTime: "What time should it end?" };
+		if (field === "day" && !question) {
+			if (draft.invalidDate) question = `That date doesn’t exist. ${datePrompt}`;
+			else if (draft.dateFragment?.month !== undefined) question = `Which day in ${monthNames[draft.dateFragment.month]}? Say the day number or the full date.`;
+			else if (draft.dateFragment?.number) question = "Which month? Say a month like December or say the full date.";
+		}
 		return ask(question ?? prompts[field], (answer, nextSignal) => {
 			const update = splitEventRequest(answer, calendar.zone);
 			const range = adding && (update.hasEndTime ? update : field === "time" && parseRange(answer));
@@ -402,12 +500,24 @@ async function editEvent (action, value, { ask, reply, commit, refresh }, signal
 			} else {
 				timing.time = update.time ?? (field === "time" ? parseTime(answer) : draft.time);
 			}
-			return details({
+			const updatedDraft = {
 				...draft,
 				...timing,
 				title: field === "title" ? update.title : draft.title,
-				day: update.day ?? (field === "day" ? null : draft.day)
-			}, nextSignal);
+				day: update.day ?? (field === "day" ? null : draft.day),
+				dateFragment: update.dateFragment ?? draft.dateFragment,
+				invalidDate: update.invalidDate || (field !== "day" && draft.invalidDate)
+			};
+			if (field === "day" && !updatedDraft.day && !updatedDraft.invalidDate) {
+				const fragment = update.dateFragment ?? calendarDateFragment(answer);
+				if (!fragment) return askDetails("day", updatedDraft, nextSignal, `I couldn’t tell which date you meant. ${datePrompt}`);
+				const { month, number } = { ...draft.dateFragment, ...fragment };
+				if (month === undefined || number === undefined) return details({ ...updatedDraft, dateFragment: { month, number } }, nextSignal);
+				updatedDraft.day = resolveCalendarDay(`${monthNames[month]} ${number}`, calendar.zone);
+				updatedDraft.invalidDate = !updatedDraft.day;
+				updatedDraft.dateFragment = undefined;
+			}
+			return details(updatedDraft, nextSignal);
 		}, activeSignal);
 	};
 
@@ -497,7 +607,8 @@ function calendarAnswer (events, target = "next", now = new Date()) {
 	}
 	const requested = target === true ? "tomorrow" : calendarDayRequest(target);
 	if (!requested) return "Which day should I check?";
-	const day = parseDay(requested, null, now.getTime()).toDate();
+	const day = resolveCalendarDay(requested, null, now.getTime())?.toDate();
+	if (!day) return "Which day should I check?";
 	const when = ["today", "tomorrow"].includes(requested) ? requested : dateFormat.format(day);
 	const scheduled = eventsForDay(events, day);
 	if (!scheduled.length) return `There are no events ${when}.`;
@@ -506,4 +617,4 @@ function calendarAnswer (events, target = "next", now = new Date()) {
 	return `${when[0].toUpperCase() + when.slice(1)}, ${titles.join(". ")}.`;
 }
 
-module.exports = { calendarAnswer, calendarDayRequest, calendarEditingConfigured, checkGoogleCalendar, editEvent, googleCalendarId };
+module.exports = { calendarAnswer, calendarDayRequest, calendarEditingConfigured, checkGoogleCalendar, editEvent, googleCalendarId, resolveCalendarDay };

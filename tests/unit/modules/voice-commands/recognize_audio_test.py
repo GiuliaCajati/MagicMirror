@@ -59,6 +59,24 @@ class WakeRecognitionTest(unittest.TestCase):
             for word, score in zip(phrase.split(), confidence)
         ]
 
+    def timed_words(self, phrase, confidence, start=0.4):
+        return [
+            {**word, "start": start + index * 0.3, "end": start + index * 0.3 + 0.25}
+            for index, word in enumerate(self.words(phrase, confidence))
+        ]
+
+    def transcripts(self, free_results, constrained_results):
+        self.recognizer.commands = Mock()
+        self.recognizer.dictation = Mock()
+        self.recognizer.dictation.AcceptWaveform.return_value = True
+        for decoder, results in (
+            (self.recognizer.dictation, free_results), (self.recognizer.commands, constrained_results),
+        ):
+            decoder.Result.side_effect = [
+                json.dumps({"text": " ".join(word["word"] for word in words), "result": words})
+                for words in results
+            ]
+
     def test_uses_exact_agreement_when_each_decoder_is_uncertain_about_a_different_word(self):
         free = self.words("hey magic", [0.9, 0.6])
         command = self.words("hey magic", [0.6, 0.9])
@@ -89,6 +107,58 @@ class WakeRecognitionTest(unittest.TestCase):
             "text": transcript, "result": self.words(transcript, [0.9, 0.6, 0.9, 0.9]),
         })
         self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
+
+    def test_uses_aligned_moderate_wakes_and_recovers_the_hey_homophone(self):
+        command = self.timed_words("hey magic open calendar", [0.64, 0.68, 0.95, 0.95])
+        for onset, confidence in (("hey", 0.65), ("hay", 0.8)):
+            with self.subTest(onset=onset):
+                free = self.timed_words(f"{onset} magic open calendar", [confidence, 0.62, 0.95, 0.95], start=0.45)
+                self.assertFalse(self.recognizer.has_wake(free))
+                self.assertFalse(self.recognizer.has_wake(command))
+                self.transcripts([free], [command])
+                utterance = self.recognizer.accept(bytes(3200))
+                self.assertEqual(utterance["dictation"], "open calendar")
+                self.assertEqual(utterance["text"], "hey magic open calendar")
+
+    def test_weaker_evidence_must_match_the_wake_and_its_timing(self):
+        command = self.timed_words("hey magic", [0.65, 0.64])
+        for phrase, score, start in (
+            ("hey magic", 0.65, 1.0), ("i said hey magic", 0.99, 0.4),
+            ("hey mirror", 0.65, 0.4), ("hi magic", 0.99, 0.4), ("hay magic", 0.65, 0.4),
+        ):
+            with self.subTest(phrase=phrase, score=score, start=start):
+                words = self.timed_words(phrase, [score] * len(phrase.split()), start)
+                self.assertFalse(self.recognizer.corroborates_wake(words, command))
+
+    def test_a_weak_constrained_wake_does_not_expose_background_dictation(self):
+        free = self.timed_words("i said hey magic last night", [0.95] * 6)
+        command = self.timed_words("hey magic", [0.65, 0.64])
+        self.transcripts([free], [command])
+        utterance = self.recognizer.accept(bytes(3200))
+        self.assertNotIn("dictation", utterance)
+        self.assertNotIn("awaiting", utterance)
+        self.assertEqual(self.recognizer.followup_until, 0)
+
+    def test_standalone_wake_opens_followup_when_the_grammar_appends_noise(self):
+        wake = self.timed_words("hey magic", [0.9, 0.9])
+        request = self.timed_words("open calendar", [0.9, 0.9], start=1.5)
+        for phrase, scores in (
+            ("hey magic [unk]", [0.9, 0.9, 0.8]),
+            ("hey magic open calendar", [0.9, 0.9, 0.48, 0.55]),
+        ):
+            with self.subTest(phrase=phrase):
+                self.transcripts([wake, request], [self.timed_words(phrase, scores), request])
+                self.assertEqual(self.recognizer.accept(bytes(3200)), {"dictation": "", "awaiting": "command"})
+                self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
+                self.assertEqual(self.recognizer.followup_until, 0)
+
+    def test_preserves_a_confident_command_heard_after_the_wake_by_the_grammar(self):
+        free = self.timed_words("hey magic", [0.9, 0.9])
+        command = self.timed_words("hey magic open calendar", [0.9, 0.9, 0.9, 0.9])
+        self.transcripts([free], [command])
+        utterance = self.recognizer.accept(bytes(3200))
+        self.assertEqual(utterance["text"], "hey magic open calendar")
+        self.assertNotIn("awaiting", utterance)
 
     def test_local_question_captures_one_unaddressed_followup(self):
         self.recognizer.commands = Mock()

@@ -1,5 +1,6 @@
 const CalendarPanelUtils = (() => {
 	const DAY_MS = 24 * 60 * 60 * 1000;
+	const daysPerView = new Map([["day", 1], ["week", 7], ["agenda", 14]]);
 
 	/**
 	 * Convert the calendar module's millisecond timestamp to a Date.
@@ -109,12 +110,21 @@ const CalendarPanelUtils = (() => {
 			const start = monthGridStart(anchor);
 			return { start, end: addDays(start, 42) };
 		}
-		if (view === "week") {
-			const start = startOfWeek(anchor);
-			return { start, end: addDays(start, 7) };
-		}
-		const start = startOfDay(anchor);
-		return { start, end: addDays(start, 14) };
+		const start = view === "week" ? startOfWeek(anchor) : startOfDay(anchor);
+		return { start, end: addDays(start, daysPerView.get(view) ?? daysPerView.get("agenda")) };
+	}
+
+	/**
+	 * Step between periods using local dates.
+	 * @param {string} view The active calendar view.
+	 * @param {Date} anchor A date in the displayed period.
+	 * @param {number} direction Number of periods forward or backward.
+	 * @returns {Date} A date in the requested period.
+	 */
+	function shiftViewDate (view, anchor, direction) {
+		return view === "month"
+			? new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1)
+			: addDays(anchor, direction * (daysPerView.get(view) ?? daysPerView.get("agenda")));
 	}
 
 	/**
@@ -228,6 +238,7 @@ const CalendarPanelUtils = (() => {
 		isInLoadedRange,
 		loadedWindow,
 		monthGridStart,
+		shiftViewDate,
 		normalizeEvents,
 		startOfDay,
 		startOfWeek,

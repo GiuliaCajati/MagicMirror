@@ -76,8 +76,10 @@ describe("calendar panel event processing", () => {
 
 	it("uses local calendar arithmetic across the daylight saving transition", () => {
 		const start = localDate(2026, 3, 8);
-		const nextDay = CalendarPanelUtils.addDays(start, 1);
+		const day = CalendarPanelUtils.viewRange("day", start);
+		const nextDay = CalendarPanelUtils.shiftViewDate("day", start, 1);
 
+		expect(day).toEqual({ start, end: nextDay });
 		expect(nextDay.getDate()).toBe(9);
 		expect(nextDay.getTime() - start.getTime()).toBe(23 * 60 * 60 * 1000);
 	});

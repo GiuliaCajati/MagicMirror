@@ -112,7 +112,7 @@ class CommandRecognizer:
 
         free_wake = self.has_wake(free_words)
         command_wake = self.has_wake(command_words)
-        if not (free_wake or command_wake) and self.corroborates_wake(free_words, command_words):
+        if not (free_wake and command_wake) and self.corroborates_wake(free_words, command_words):
             free_wake = command_wake = True
         addressed = free_wake or command_wake
         if free_wake:
@@ -127,18 +127,22 @@ class CommandRecognizer:
         else:
             return result
 
+        command_tail = command_words[2:]
+        has_command = (
+            command_wake
+            and all(word["word"] != "[unk]" for word in command_tail)
+            and any(word["conf"] >= 0.65 for word in command_tail)
+        )
+        if addressed and not has_command and all(word["word"] == "[unk]" for word in request_words):
+            seconds = DIALOGUE_SECONDS if self.dialogue_followup else FOLLOWUP_SECONDS
+            self.followup_until = self.total_bytes + seconds * BYTES_PER_SECOND
+            return {"dictation": "", "awaiting": "command"}
+
         if command_wake:
             result["text"] = " ".join(word["word"] for word in command_words)
             result["result"] = command_words
 
         request = " ".join(word["word"] for word in request_words)
-        if addressed and not request_words and len(command_words) <= 2:
-            seconds = DIALOGUE_SECONDS if self.dialogue_followup else FOLLOWUP_SECONDS
-            self.followup_until = self.total_bytes + seconds * BYTES_PER_SECOND
-            result["dictation"] = ""
-            result["awaiting"] = "command"
-            return result
-
         result["dictation"] = request
         result["dictationWords"] = request_words
         if not addressed and self.dialogue_followup and request:
@@ -194,14 +198,33 @@ class CommandRecognizer:
     def corroborates_wake(self, free_words, command_words):
         phrase = " ".join(word["word"] for word in free_words[:2])
         command_phrase = " ".join(word["word"] for word in command_words[:2])
-        if phrase not in self.wake_phrases or phrase != command_phrase:
+        if len(free_words) < 2 or command_phrase not in self.wake_phrases:
             return False
-        # Farther speech can make the decoders uncertain about different words.
-        # Both must hear the exact same wake, and each word needs strong support.
+
+        pairs = list(zip(free_words[:2], command_words[:2]))
+        if phrase == command_phrase:
+            if all(
+                min(free["conf"], command["conf"]) >= 0.5
+                and max(free["conf"], command["conf"]) >= 0.85
+                for free, command in pairs
+            ):
+                return True
+        elif (
+            (free_words[0]["word"], command_words[0]["word"]) != ("hay", "hey")
+            or free_words[1]["word"] != command_words[1]["word"]
+            or free_words[0]["conf"] < 0.75
+        ):
+            return False
+
+        # For lower-confidence results, both decoders must support the same
+        # words in the same span of audio. Open dictation can spell "hey" as "hay".
         return all(
-            min(free["conf"], command["conf"]) >= 0.5
-            and max(free["conf"], command["conf"]) >= 0.85
-            for free, command in zip(free_words[:2], command_words[:2])
+            min(free["conf"], command["conf"]) >= 0.6
+            and all(
+                mark in free and mark in command and abs(free[mark] - command[mark]) <= 0.2
+                for mark in ("start", "end")
+            )
+            for free, command in pairs
         )
 
 

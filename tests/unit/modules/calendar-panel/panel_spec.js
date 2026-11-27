@@ -63,12 +63,13 @@ function setupModules ({ browser, ResizeObserver } = {}) {
 }
 
 /**
-	* Return sample data shaped like the built-in calendar event notification.
+ * Return sample data shaped like the built-in calendar event notification.
  * @param {string} title Event title.
+ * @param {Date} date A local date on which the event occurs.
  * @returns {Array<object>} One sample event.
  */
-function eventPayload (title = "Planning") {
-	const start = new Date();
+function eventPayload (title = "Planning", date = new Date()) {
+	const start = new Date(date);
 	start.setHours(10, 0, 0, 0);
 	const end = new Date(start.getTime() + 60 * 60 * 1000);
 	return [
@@ -101,6 +102,8 @@ describe("calendar panel interactions", () => {
 
 		panel.querySelector("[data-view=\"week\"]").click();
 		expect(panel.querySelector(".calendar-panel__week-grid")).not.toBeNull();
+		panel.querySelector("[data-view=\"day\"]").click();
+		expect(panel.querySelector(".calendar-panel__day")).not.toBeNull();
 		panel.querySelector("[data-view=\"agenda\"]").click();
 		expect(panel.querySelector(".calendar-panel__agenda")).not.toBeNull();
 		const oldLabel = panel.querySelector(".calendar-panel__period").textContent;
@@ -134,6 +137,57 @@ describe("calendar panel interactions", () => {
 		Object.defineProperty(window, "innerWidth", { value: 600, configurable: true });
 		window.dispatchEvent(new window.Event("resize"));
 		expect(calendar.getEffectiveView()).toBe("agenda");
+	});
+
+	it("opens the requested local day through voice, with day-size navigation and an empty state", () => {
+		const { calendar, document, window } = setupModules();
+		const voice = registerModule(voiceSource, { document, window });
+		voice.sendNotification = (notification, payload) => calendar.notificationReceived(notification, payload);
+		const day = CalendarPanelUtils.addDays(new Date(), 1);
+		calendar.notificationReceived("CALENDAR_EVENTS", [
+			...eventPayload("Requested day", day),
+			...eventPayload("Another day", CalendarPanelUtils.addDays(day, -1))
+		]);
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "day", date: "2026-02-30" } });
+		expect(document.querySelector("#calendar-panel")).toBeNull();
+
+		voice.socketNotificationReceived("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "day", date: CalendarPanelUtils.dayKey(day) } });
+		const panel = document.querySelector("#calendar-panel");
+		expect(panel.querySelector("[data-view=\"day\"]").getAttribute("aria-pressed")).toBe("true");
+		expect(panel.querySelector(".calendar-panel__period").textContent).toContain(String(day.getFullYear()));
+		expect([...panel.querySelectorAll(".calendar-panel__event-title")].map((event) => event.textContent)).toEqual(["Requested day"]);
+
+		panel.querySelector("[aria-label=\"Next period\"]").click();
+		expect(CalendarPanelUtils.dayKey(calendar.anchorDate)).toBe(CalendarPanelUtils.dayKey(CalendarPanelUtils.addDays(day, 1)));
+		expect(panel.querySelector(".calendar-panel__status").textContent).toBe("No events on this day.");
+	});
+
+	it("switches the open panel to the selected seven-day week on a narrow display", () => {
+		const { calendar, document, window } = setupModules();
+		Object.defineProperty(window, "innerWidth", { value: 600, configurable: true });
+		const weekStart = CalendarPanelUtils.startOfWeek(new Date());
+		const weekEnd = CalendarPanelUtils.addDays(weekStart, 6);
+		calendar.notificationReceived("CALENDAR_EVENTS", [
+			...eventPayload("Start of week", weekStart),
+			...eventPayload("End of week", weekEnd),
+			...eventPayload("Following week", CalendarPanelUtils.addDays(weekStart, 7))
+		]);
+		calendar.notificationReceived("CALENDAR_VIEW", { view: "day", date: CalendarPanelUtils.dayKey(weekEnd) });
+		const panel = document.querySelector("#calendar-panel");
+		panel.querySelector(".calendar-panel__event").click();
+		expect(panel.querySelector(".calendar-panel__detail")).not.toBeNull();
+
+		calendar.notificationReceived("CALENDAR_VIEW", { view: "week", date: CalendarPanelUtils.dayKey(weekEnd) });
+		expect(document.querySelector("#calendar-panel")).toBe(panel);
+		expect(panel.querySelector("[data-view=\"week\"]").getAttribute("aria-pressed")).toBe("true");
+		expect(panel.querySelector(".calendar-panel__detail")).toBeNull();
+		expect(panel.querySelectorAll(".calendar-panel__week-day")).toHaveLength(7);
+		expect([...panel.querySelectorAll(".calendar-panel__event-title")].map((event) => event.textContent)).toEqual(["Start of week", "End of week"]);
+
+		panel.querySelector("[aria-label=\"Next period\"]").click();
+		expect([...panel.querySelectorAll(".calendar-panel__event-title")].map((event) => event.textContent)).toEqual(["Following week"]);
+		panel.querySelector("[aria-label=\"Next period\"]").click();
+		expect(panel.querySelector(".calendar-panel__status").textContent).toBe("No events this week.");
 	});
 
 	it("switches panels in both directions and unloads workout playback", () => {

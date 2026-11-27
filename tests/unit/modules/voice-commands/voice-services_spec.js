@@ -373,6 +373,34 @@ describe("voice command services", () => {
 		expect(helper.publicYouTube.typeText).not.toHaveBeenCalled();
 	});
 
+	it("opens calendar views for this week, a specific date and next week", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-11-28T01:00:00Z"));
+		const helper = setupHelper();
+		await helper.handleRecognition({ dictation: "show me the calendar in week view" });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "week", date: "2026-11-27" } });
+		expect(helper.dialogue.prompt).toBe("Showing the week of November 22.");
+		await helper.handleRecognition({ dictation: "day view for December third", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "day", date: "2026-12-03" } });
+		expect(helper.dialogue.prompt).toBe("Showing Thursday, December 3.");
+		await helper.handleRecognition({ dictation: "next week", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "week", date: "2026-12-04" } });
+		expect(helper.dialogue.prompt).toBe("Showing the week of November 29.");
+		await helper.handleRecognition({ dictation: "day", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "day", date: "2026-11-27" } });
+	});
+
+	it("clarifies an incomplete calendar date and opens the requested view after a date reply", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-11-28T01:00:00Z"));
+		const helper = setupHelper();
+		await helper.handleRecognition({ dictation: "week view for the third" });
+		expect(helper.dialogue.prompt).toBe("Which date? Say a weekday, or a date like December third.");
+		expect(helper.sendSocketNotification).not.toHaveBeenCalledWith("VOICE_COMMAND", expect.anything());
+		await helper.handleRecognition({ dictation: "December third", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", { action: "CALENDAR_VIEW", value: { view: "week", date: "2026-12-03" } });
+	});
+
 	it("types literal text locally in the active managed browser or YouTube pane", async () => {
 		const helper = setupHelper();
 		const fetchMock = vi.fn();

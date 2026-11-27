@@ -48,6 +48,11 @@ const sidebarPhrases = (direction) => ["sidebar", "side bar", "recommendations",
 	`scroll the ${label} ${direction}`, `scroll ${label} ${direction}`,
 	`scroll ${direction} the ${label}`, `scroll ${direction} ${label}`
 ]);
+const calendarViewPhrases = (view) => [
+	`${view} view`, `calendar ${view} view`, `show ${view} view`, `show me ${view} view`, `show me the ${view} view`,
+	`show the ${view} view`, `open ${view} view`, `switch to ${view} view`,
+	`show calendar in ${view} view`, `show me the calendar in ${view} view`
+];
 const localPhrases = new Map([
 	["HELP", ["help", "what can i say", "what commands can i say", "what can i do"]],
 	["MORE_HELP", ["more", "more commands", "more examples"]],
@@ -71,6 +76,9 @@ const localPhrases = new Map([
 	["SPEAKER_VOLUME_DOWN", ["speaker volume down", "turn down the speakers", "turn down the speaker volume", "make the mirror quieter"]],
 	["CALENDAR_NEXT", ["what s next", "what is next", "next event", "what s my next event", "what is my next event", "what s next on the calendar"]],
 	["CALENDAR_TOMORROW", ["what s on tomorrow", "what is on tomorrow", "what s on the calendar tomorrow", "what do i have tomorrow"]],
+	["CALENDAR_DAY_VIEW", calendarViewPhrases("day")],
+	["CALENDAR_WEEK_VIEW", [...calendarViewPhrases("week"), "show this week", "show me this week", "show the week", "show me the week", "calendar for this week", "show calendar for this week", "what s on this week"]],
+	["CALENDAR_NEXT_WEEK_VIEW", ["show next week", "show me next week", "next week", "calendar for next week", "show calendar for next week", "show me my calendar for next week", "what s on next week", "what s on the calendar next week"]],
 	["WEATHER_NOW", ["how s the weather", "how is the weather", "what s the weather", "weather"]],
 	["WEATHER_HIGH", ["what s the high today", "what is the high today", "high today"]],
 	["WEATHER_RAIN", ["will it rain today", "is it going to rain today", "rain today"]],
@@ -128,10 +136,20 @@ const dictationCommands = [
 	},
 	{ action: "PLAY_SAVED_WORKOUT", prefixes: ["play my"], pattern: /^play\s+my(?=\s|$)/i },
 	{
+		action: "CALENDAR_DAY_VIEW",
+		prefixes: ["day view for", "show day view for", "show calendar for", "show my calendar for", "calendar for"],
+		pattern: /^(?:(?:show|open|switch to)(?: me)? (?:the |my )?)?(?:(?:calendar (?:in )?)?day view(?: (?:for|on|of))?|calendar (?:for|on|of))(?=\s|$)/i
+	},
+	{
+		action: "CALENDAR_WEEK_VIEW",
+		prefixes: ["week view for", "show week view for", "week of", "show week of", "show the week of"],
+		pattern: /^(?:(?:show|open|switch to)(?: me)? (?:the |my )?)?(?:calendar (?:in )?)?week(?: view(?: (?:for|of|starting))?| (?:for|of|starting))(?=\s|$)/i
+	},
+	{
 		action: "ADD_EVENT",
 		example: "add spin class tomorrow from six to seven P M",
-		prefixes: ["add", "add event", "schedule"],
-		pattern: /^(?:add(?:\s+(?:an?\s+)?event)?|schedule)(?=\s|$)/i
+		prefixes: ["add", "add event", "add an event", "add a calendar event", "schedule", "create an event"],
+		pattern: /^(?:(?:add|schedule)(?:\s+(?:(?:an?|the)\s+)?(?:calendar\s+)?event)?|create\s+(?:(?:an?|the)\s+)?(?:calendar\s+)?event)(?=\s|$)/i
 	},
 	{
 		action: "MOVE_EVENT",

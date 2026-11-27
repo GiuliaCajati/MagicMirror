@@ -7,6 +7,10 @@ describe("mirror voice commands", () => {
 	it.each([
 		["Open calendar", "OPEN_CALENDAR"],
 		["Hey mirror, please show me my calendar!", "OPEN_CALENDAR"],
+		["Hey Magic, show me the calendar in week view", "CALENDAR_WEEK_VIEW"],
+		["Hey Magic, switch to day view", "CALENDAR_DAY_VIEW"],
+		["show me next week", "CALENDAR_NEXT_WEEK_VIEW"],
+		["show me my calendar for next week", "CALENDAR_NEXT_WEEK_VIEW"],
 		["Hey Magic, close my calendar", "CLOSE_CALENDAR"],
 		["hide the calendar please", "CLOSE_CALENDAR"],
 		["Start my workout", "START_WORKOUT"],
@@ -85,6 +89,8 @@ describe("mirror voice commands", () => {
 			"hey magic open chat g p t",
 			"hey magic close all open windows",
 			"hey magic play [unk]",
+			"hey magic day view",
+			"hey magic show the week of [unk]",
 			"hey magic phone a friend",
 			"hey magic pause my workout",
 			"hey magic start video",
@@ -95,6 +101,12 @@ describe("mirror voice commands", () => {
 	});
 
 	it.each([
+		["Hey Magic, show my calendar for December 3rd", "CALENDAR_DAY_VIEW", "December 3rd"],
+		["day view 12/3", "CALENDAR_DAY_VIEW", "12/3"],
+		["show me the week of December third", "CALENDAR_WEEK_VIEW", "December third"],
+		["week view for next week", "CALENDAR_WEEK_VIEW", "next week"],
+		["add a calendar event", "ADD_EVENT", ""],
+		["create an event called Spin Class December 3rd", "ADD_EVENT", "called Spin Class December 3rd"],
 		["Hey Magic, search YouTube for 20-minute beginner Pilates", "SEARCH_YOUTUBE", "20-minute beginner Pilates"],
 		["search you tube for twenty minute beginner pilates with no equipment", "SEARCH_YOUTUBE", "twenty minute beginner pilates with no equipment"],
 		["Hey Magic, search for Pilates & mobility #2", "SEARCH_CURRENT_SITE", "Pilates & mobility #2"],

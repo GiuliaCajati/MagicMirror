@@ -352,7 +352,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 26px;
-  margin-bottom: 8px;
+  margin: 0 0 8px;
   padding: 3px 7px;
   border-radius: 999px;
   color: #afb4c1;
@@ -406,6 +406,14 @@
   flex: 0 0 auto;
   margin-top: 0;
   text-align: right;
+}
+
+#calendar-panel .calendar-panel__day .calendar-panel__event-title {
+  font-size: 0.85rem;
+}
+
+#calendar-panel .calendar-panel__day .calendar-panel__event-time {
+  font-size: 0.72rem;
 }
 
 #calendar-panel .calendar-panel__detail {
@@ -486,8 +494,19 @@
     flex-basis: 100%;
   }
 
-  #calendar-panel .calendar-panel__views {
+  #calendar-panel .calendar-panel__view[data-view="month"] {
     display: none;
+  }
+
+  #calendar-panel .calendar-panel__week-grid {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  #calendar-panel .calendar-panel__week-day {
+    border-left: 0;
+    border-bottom: 1px solid rgba(220, 225, 242, 0.09);
   }
 
   #calendar-panel .calendar-panel__agenda-day {

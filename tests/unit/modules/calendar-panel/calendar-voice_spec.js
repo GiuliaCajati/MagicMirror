@@ -1,7 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CalendarVoice from "../../../../modules/calendar-panel/calendar-voice";
 
-const { calendarAnswer, calendarDayRequest, editEvent, googleCalendarId } = CalendarVoice;
+const { calendarAnswer, calendarDayRequest, editEvent, googleCalendarId, resolveCalendarDay } = CalendarVoice;
+
+describe("spoken calendar dates", () => {
+	const now = new Date("2026-11-28T01:00:00Z");
+
+	it.each(["December 3rd", "December third", "the third of December", "12/3", "twelve slash three"])("resolves %s with the mirror’s time zone", (date) => {
+		expect(resolveCalendarDay(date, undefined, now)?.format()).toBe("2026-12-03T00:00:00-05:00");
+	});
+
+	it.each(["December twenty-third, 2027", "the twenty-third of December twenty twenty seven", "2027-12-23", "12/23/2027"])("uses the explicit year in %s", (date) => {
+		expect(resolveCalendarDay(date, undefined, now)?.format("YYYY-MM-DD")).toBe("2027-12-23");
+	});
+
+	it("uses the next occurrence when the year is omitted", () => {
+		expect(resolveCalendarDay("January first", undefined, now)?.format("YYYY-MM-DD")).toBe("2027-01-01");
+		expect(resolveCalendarDay("February 29", undefined, now)?.format("YYYY-MM-DD")).toBe("2028-02-29");
+		expect(resolveCalendarDay("today", undefined, now)?.format("YYYY-MM-DD")).toBe("2026-11-27");
+	});
+
+	it.each(["the third", "December", "April 31", "February 29 2027", "13/3", "0/10"])("rejects an incomplete or invalid date %s", (date) => {
+		expect(resolveCalendarDay(date, undefined, now)).toBeNull();
+	});
+});
 
 describe("writable Google calendar selection", () => {
 	const familyFeed = "https://calendar.google.com/calendar/ical/family%40group.calendar.google.com/private-placeholder/basic.ics";
@@ -137,7 +159,7 @@ describe("calendar voice conversation", () => {
 
 	it("accepts date and time together, then reads back a correction before saving", async () => {
 		const turn = await startEdit("ADD_EVENT", "spin class");
-		expect(turn.prompt()).toBe("What day?");
+		expect(turn.prompt()).toBe("What date? Say tomorrow, a weekday, or a month and day like December third.");
 		await turn.say("Saturday around six in the evening");
 		expect(turn.prompt()).toMatch(/Save spin class on Family, Saturday, .+ at 6:00 PM/);
 		await turn.say("No, seven thirty in the evening instead");
@@ -148,6 +170,29 @@ describe("calendar voice conversation", () => {
 		expect(turn.calendar.add).toHaveBeenCalledOnce();
 		expect(turn.calendar.add.mock.calls[0][1].format("dddd HH:mm")).toBe("Saturday 19:30");
 		expect(turn.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("accepts a date and time in either order and announces a different year", async () => {
+		const turn = await startEdit("ADD_EVENT", "spin class at seven PM on the third of December twenty twenty seven");
+		expect(turn.prompt()).toBe("Save spin class on Family, Friday, December 3, 2027, at 7:00 PM, for one hour?");
+		await turn.say("yes");
+		expect(turn.calendar.add.mock.calls[0][1].format("YYYY-MM-DD HH:mm")).toBe("2027-12-03 19:00");
+	});
+
+	it("clarifies a missing month without asking again for the time or day number", async () => {
+		const turn = await startEdit("ADD_EVENT", "spin class at 6 PM");
+		await turn.say("the third");
+		expect(turn.prompt()).toMatch(/^Which month\?/);
+		await turn.say("December");
+		expect(turn.prompt()).toMatch(/Thursday, December 3, at 6:00 PM/);
+		expect(turn.calendar.add).not.toHaveBeenCalled();
+	});
+
+	it("explains an impossible date and accepts a calendar date on retry", async () => {
+		const turn = await startEdit("ADD_EVENT", "spin class on February 30 at 6 PM");
+		expect(turn.prompt()).toMatch(/^That date doesn’t exist\./);
+		await turn.say("12/3");
+		expect(turn.prompt()).toMatch(/^Save spin class on Family, Thursday, December 3, at 6:00 PM/);
 	});
 
 	it("keeps known details when the time is unclear and lets the user retry the proposed time", async () => {
@@ -187,6 +232,8 @@ describe("calendar voice conversation", () => {
 		const events = [{ start, end: start + 3_600_000, title: "Cycling" }];
 		expect(calendarDayRequest("What about Saturday?")).toBe("saturday");
 		expect(calendarDayRequest("Am I free today?")).toBe("today");
+		expect(calendarDayRequest("What is on December third?")).toBe("december third");
+		expect(calendarDayRequest("Calendar for 12/3")).toBe("12 slash 3");
 		expect(calendarDayRequest("open YouTube")).toBeNull();
 		expect(calendarAnswer(events, "saturday", now)).toBe("Saturday, November 28, Cycling at 8:00 AM.");
 		expect(calendarAnswer(events, true, now)).toBe("Tomorrow, Cycling at 8:00 AM.");

@@ -46,9 +46,21 @@ Module.register("calendar-panel", {
 			if (this.panel?.isConnected) this.renderContent();
 		} else if (notification === "OPEN_CALENDAR") {
 			this.openPanel();
+		} else if (notification === "CALENDAR_VIEW") {
+			if (!["day", "week"].includes(payload?.view) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) return;
+			const anchorDate = new Date(`${payload.date}T00:00:00`);
+			if (CalendarPanelUtils.dayKey(anchorDate) === payload.date) this.setView(payload.view, anchorDate);
 		} else if (notification === "CLOSE_CALENDAR" || notification === "WORKOUT_PANEL_OPEN") {
 			this.closePanel();
 		}
+	},
+
+	setView (view, anchorDate = this.anchorDate) {
+		this.view = view;
+		this.anchorDate = anchorDate;
+		this.selectedEvent = null;
+		if (this.panel?.isConnected) this.renderContent();
+		else this.openPanel();
 	},
 
 	openPanel () {
@@ -94,12 +106,8 @@ Module.register("calendar-panel", {
 		const views = document.createElement("div");
 		views.className = "calendar-panel__views";
 		const viewButtons = {};
-		for (const view of ["month", "week", "agenda"]) {
-			const button = this.makeButton(`Show ${view} view`, view[0].toUpperCase() + view.slice(1), () => {
-				this.view = view;
-				this.selectedEvent = null;
-				this.renderContent();
-			});
+		for (const view of ["month", "week", "day", "agenda"]) {
+			const button = this.makeButton(`Show ${view} view`, view[0].toUpperCase() + view.slice(1), () => this.setView(view));
 			button.classList.add("calendar-panel__view");
 			button.dataset.view = view;
 			viewButtons[view] = button;
@@ -157,26 +165,20 @@ Module.register("calendar-panel", {
 	},
 
 	navigate (direction) {
-		const effectiveView = this.getEffectiveView();
-		const dayDelta = effectiveView === "month" ? 0 : effectiveView === "week" ? 7 : 14;
-		if (effectiveView === "month") {
-			this.anchorDate = new Date(this.anchorDate.getFullYear(), this.anchorDate.getMonth() + direction, 1);
-		} else {
-			this.anchorDate = CalendarPanelUtils.addDays(this.anchorDate, direction * dayDelta);
-		}
+		this.anchorDate = CalendarPanelUtils.shiftViewDate(this.getEffectiveView(), this.anchorDate, direction);
 		this.selectedEvent = null;
 		this.renderContent();
 	},
 
 	getEffectiveView () {
-		return window.innerWidth <= 700 ? "agenda" : this.view;
+		return window.innerWidth <= 700 && this.view === "month" ? "agenda" : this.view;
 	},
 
 	renderContent () {
 		if (!this.panelContent) return;
 		const effectiveView = this.getEffectiveView();
 		const range = CalendarPanelUtils.viewRange(effectiveView, this.anchorDate);
-		this.periodLabel.textContent = this.getPeriodLabel(effectiveView);
+		this.periodLabel.textContent = this.getPeriodLabel(effectiveView, range);
 		this.previousButton.disabled = !CalendarPanelUtils.isInLoadedRange(
 			this.getShiftedRange(effectiveView, -1), this.loadedRange
 		);
@@ -198,7 +200,11 @@ Module.register("calendar-panel", {
 			this.panelContent.appendChild(message);
 			return;
 		}
-		if (this.events.length === 0) {
+		if (["day", "week"].includes(effectiveView) && !this.events.some((event) => event.start < range.end.getTime() && event.end > range.start.getTime())) {
+			this.panelContent.appendChild(this.statusMessage(`No events ${effectiveView === "day" ? "on this day" : "this week"}.`));
+			return;
+		}
+		if (!this.events.length) {
 			this.panelContent.appendChild(this.statusMessage("No events were returned by the existing calendar module."));
 			return;
 		}
@@ -206,28 +212,29 @@ Module.register("calendar-panel", {
 			this.panelContent.appendChild(this.renderEventDetail(this.selectedEvent));
 			return;
 		}
-		if (this.getEffectiveView() === "month") {
+		if (effectiveView === "month") {
 			this.panelContent.appendChild(this.renderMonth());
-		} else if (this.getEffectiveView() === "week") {
-			this.panelContent.appendChild(this.renderWeek());
+		} else if (effectiveView === "week") {
+			this.panelContent.appendChild(this.renderWeek(range));
+		} else if (effectiveView === "day") {
+			this.panelContent.appendChild(this.renderDay(range.start));
 		} else {
 			this.panelContent.appendChild(this.renderAgenda());
 		}
 	},
 
 	getShiftedRange (view, direction) {
-		const shifted = view === "month"
-			? new Date(this.anchorDate.getFullYear(), this.anchorDate.getMonth() + direction, 1)
-			: CalendarPanelUtils.addDays(this.anchorDate, direction * (view === "week" ? 7 : 14));
-		return CalendarPanelUtils.viewRange(view, shifted);
+		return CalendarPanelUtils.viewRange(view, CalendarPanelUtils.shiftViewDate(view, this.anchorDate, direction));
 	},
 
-	getPeriodLabel (view) {
+	getPeriodLabel (view, range) {
 		const locale = config.locale || undefined;
 		if (view === "month") {
 			return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(this.anchorDate);
 		}
-		const range = CalendarPanelUtils.viewRange(view, this.anchorDate);
+		if (view === "day") {
+			return new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(range.start);
+		}
 		const end = CalendarPanelUtils.addDays(range.end, -1);
 		const options = { month: "short", day: "numeric" };
 		const startLabel = new Intl.DateTimeFormat(locale, options).format(range.start);
@@ -279,15 +286,15 @@ Module.register("calendar-panel", {
 		return wrapper;
 	},
 
-	renderWeek () {
+	renderWeek (range) {
 		const wrapper = document.createElement("div");
 		wrapper.className = "calendar-panel__week-grid";
 		const todayKey = CalendarPanelUtils.dayKey(new Date());
-		for (const day of CalendarPanelUtils.daysInRange(CalendarPanelUtils.startOfWeek(this.anchorDate), 7)) {
+		for (const day of CalendarPanelUtils.daysInRange(range.start, 7)) {
 			const column = document.createElement("section");
 			column.className = "calendar-panel__week-day";
 			if (CalendarPanelUtils.dayKey(day) === todayKey) column.classList.add("is-today");
-			const heading = document.createElement("div");
+			const heading = document.createElement("h3");
 			heading.className = "calendar-panel__week-heading";
 			heading.textContent = new Intl.DateTimeFormat(config.locale || undefined, { weekday: "short", month: "short", day: "numeric" }).format(day);
 			column.appendChild(heading);
@@ -300,6 +307,15 @@ Module.register("calendar-panel", {
 			wrapper.appendChild(column);
 		}
 		return wrapper;
+	},
+
+	renderDay (day) {
+		const list = document.createElement("div");
+		list.className = "calendar-panel__agenda calendar-panel__agenda-list calendar-panel__day";
+		for (const event of CalendarPanelUtils.eventsForDay(this.events, day)) {
+			list.appendChild(this.eventButton(event, day, false));
+		}
+		return list;
 	},
 
 	renderAgenda () {
