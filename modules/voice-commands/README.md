@@ -61,19 +61,17 @@ You can say **Restart the mirror** when using Electron or PM2, and **Reboot** st
 
 ## Enable Google Calendar edits
 
-1. In Google Cloud, enable the Google Calendar API and create a dedicated service account with a JSON key. Keep the key on the Pi at `~/.config/magicmirror/calendar-service-account.json`. [Google’s service account setup](https://developers.google.com/identity/protocols/oauth2/service-account)
-2. From Google Calendar settings, share the writable calendar with the service account’s email and grant **Make changes to events**. Choose the calendar already shown on the mirror and copy its **Calendar ID** from **Integrate calendar**. [Google Calendar sharing permissions](https://developers.google.com/workspace/calendar/api/concepts/sharing)
-3. As the Pi’s desktop user, copy the downloaded key and add the calendar ID to the existing voice environment file.
+1. In Google Cloud, enable the Google Calendar API in the project containing your service account. Create a JSON key for the service account. Keep the key outside the MagicMirror checkout. [Google’s service account key setup](https://docs.cloud.google.com/iam/docs/keys-create-delete)
+2. In Google Calendar settings, share the calendar already shown on the mirror with the service account’s email and grant **Make changes to events**. [Google Calendar sharing permissions](https://developers.google.com/workspace/calendar/api/concepts/sharing)
+3. As the Pi’s desktop user, run the following from the MagicMirror checkout. Use the downloaded JSON file’s actual path in the `install` command. The check reports the calendar name and access Google granted without changing any events. Restart MagicMirror using your usual launcher after the check passes.
 
 ```sh
 mkdir -p "$HOME/.config/magicmirror"
 install -m 600 "$HOME/Downloads/calendar-service-account.json" "$HOME/.config/magicmirror/calendar-service-account.json"
-touch "$HOME/.config/magicmirror/voice.env"
-chmod 600 "$HOME/.config/magicmirror/voice.env"
-nano "$HOME/.config/magicmirror/voice.env"
+node --run calendar:check
 ```
 
-Add the following line using your calendar’s ID, then make sure the existing Wayland launcher sources `voice.env` before starting MagicMirror.
+The mirror uses the calendar ID from its existing Google Calendar feed when there is exactly one. If you choose a different calendar or the check cannot identify one, copy the writable calendar’s **Calendar ID** from **Integrate calendar**. Add the following line to your existing `~/.config/magicmirror/voice.env` and source that file before running the check and in your Wayland launcher.
 
 ```sh
 export MM_GOOGLE_CALENDAR_ID='paste-your-calendar-ID-here'

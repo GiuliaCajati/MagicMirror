@@ -1,7 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import CalendarVoice from "../../../../modules/calendar-panel/calendar-voice";
 
-const { calendarAnswer, calendarDayRequest, editEvent } = CalendarVoice;
+const { calendarAnswer, calendarDayRequest, editEvent, googleCalendarId } = CalendarVoice;
+
+describe("writable Google calendar selection", () => {
+	const familyFeed = "https://calendar.google.com/calendar/ical/family%40group.calendar.google.com/private-placeholder/basic.ics";
+	const workFeed = "https://calendar.google.com/calendar/ical/work%40example.test/public/basic.ics";
+	const setup = (...urls) => ({ modules: [{ module: "calendar", config: { calendars: urls.map((url) => ({ url })) } }] });
+
+	it("uses the calendar ID from the one configured Google feed", () => {
+		const config = setup(familyFeed, familyFeed, "https://example.test/events.ics");
+		config.modules.push({ ...setup(workFeed).modules[0], disabled: true });
+		expect(googleCalendarId(config, "")).toBe("family@group.calendar.google.com");
+	});
+
+	it("requires an explicit ID when multiple Google calendars are configured", () => {
+		const config = setup(familyFeed, workFeed);
+		expect(googleCalendarId(config, "")).toBeNull();
+		expect(googleCalendarId(config, " work@example.test ")).toBe("work@example.test");
+	});
+
+	it("ignores other hosts and malformed Google feed paths", () => {
+		const lookalike = familyFeed.replace("calendar.google.com/", "calendar.google.com.example.test/");
+		const invalidEncoding = familyFeed.replace("family%40", "%invalid");
+		expect(googleCalendarId(setup(lookalike, invalidEncoding), "")).toBeNull();
+	});
+});
 
 /**
  * Capture the current prompt and use a writable calendar mock.

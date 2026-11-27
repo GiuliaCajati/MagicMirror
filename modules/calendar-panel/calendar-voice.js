@@ -13,8 +13,28 @@ const keyPath = join(homedir(), ".config", "magicmirror", "calendar-service-acco
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const scope = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendars.readonly";
 
+function googleCalendarId (config = global.config, override = process.env.MM_GOOGLE_CALENDAR_ID) {
+	if (override?.trim()) return override.trim();
+	const ids = new Set();
+	for (const module of config?.modules ?? []) {
+		if (module.module !== "calendar" || module.disabled) continue;
+		for (const feed of module.config?.calendars ?? []) {
+			const url = URL.parse(feed.url);
+			if (url?.host !== "calendar.google.com" || !["https:", "http:", "webcal:"].includes(url.protocol) || url.username || url.password) continue;
+			const id = url.pathname.match(/^\/calendar\/ical\/([^/]+)\/(?:public|private-[^/]+)\/basic\.ics$/)?.[1];
+			if (!id) continue;
+			try {
+				ids.add(decodeURIComponent(id));
+			} catch {
+				// The existing display can still read its feed if the ID cannot be inferred.
+			}
+		}
+	}
+	return ids.size === 1 ? ids.values().next().value : null;
+}
+
 function calendarEditingConfigured () {
-	return Boolean(process.env.MM_GOOGLE_CALENDAR_ID && existsSync(keyPath));
+	return existsSync(keyPath) && Boolean(googleCalendarId());
 }
 
 async function googleRequest (url, options, signal) {
@@ -24,12 +44,11 @@ async function googleRequest (url, options, signal) {
 		redirect: "error",
 		signal: signal ? AbortSignal.any([signal, timeout]) : timeout
 	});
-	if (!response.ok) throw new Error(`Google Calendar returned HTTP ${response.status}`);
+	if (!response.ok) throw Object.assign(new Error(`Google Calendar returned HTTP ${response.status}`), { status: response.status });
 	return response.status === 204 ? null : response.json();
 }
 
-async function openGoogleCalendar (signal) {
-	const calendarId = process.env.MM_GOOGLE_CALENDAR_ID;
+async function openGoogleCalendar (signal, calendarId = googleCalendarId()) {
 	if (!calendarId || !existsSync(keyPath)) return null;
 	let key;
 	try {
@@ -37,13 +56,21 @@ async function openGoogleCalendar (signal) {
 	} catch {
 		throw new Error("Could not read the calendar service account key");
 	}
+	if (key?.type !== "service_account" || typeof key.client_email !== "string" || typeof key.private_key !== "string") {
+		throw new Error("The calendar key must be a Google Cloud service account JSON key.");
+	}
 	const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 	const issued = Math.floor(Date.now() / 1000);
 	const claim = [
 		encode({ alg: "RS256", typ: "JWT", kid: key.private_key_id }),
 		encode({ iss: key.client_email, scope, aud: tokenUrl, iat: issued, exp: issued + 600 })
 	].join(".");
-	const assertion = `${claim}.${sign("RSA-SHA256", Buffer.from(claim), key.private_key).toString("base64url")}`;
+	let assertion;
+	try {
+		assertion = `${claim}.${sign("RSA-SHA256", Buffer.from(claim), key.private_key).toString("base64url")}`;
+	} catch {
+		throw new Error("The calendar service account key has an invalid private key.");
+	}
 	const { access_token: token } = await googleRequest(tokenUrl, {
 		method: "POST",
 		body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
@@ -58,6 +85,10 @@ async function openGoogleCalendar (signal) {
 	return {
 		name: calendar.summary,
 		zone: calendar.timeZone,
+		async accessRole (activeSignal) {
+			const { accessRole } = await request("/events?maxResults=1&fields=accessRole", activeSignal);
+			return accessRole;
+		},
 		async list (day, activeSignal) {
 			const query = new URLSearchParams({
 				singleEvents: "true",
@@ -89,6 +120,18 @@ async function openGoogleCalendar (signal) {
 			headers: { "If-Match": event.etag }
 		})
 	};
+}
+
+async function checkGoogleCalendar (config) {
+	const calendarId = googleCalendarId(config);
+	if (!calendarId) throw new Error("Could not identify one Google Calendar feed. Set MM_GOOGLE_CALENDAR_ID to the writable calendar’s ID.");
+	const calendar = await openGoogleCalendar(undefined, calendarId);
+	if (!calendar) throw new Error("Install the service account JSON key at ~/.config/magicmirror/calendar-service-account.json.");
+	const role = await calendar.accessRole();
+	if (!["writer", "owner", "writerWithoutPrivateAccess"].includes(role)) {
+		throw new Error("Share the calendar with the service account using Make changes to events.");
+	}
+	return { name: calendar.name, role };
 }
 
 function parseDay (value, zone, now = Date.now()) {
@@ -318,4 +361,4 @@ function calendarAnswer (events, target = "next", now = new Date()) {
 	return `${when[0].toUpperCase() + when.slice(1)}, ${titles.join(". ")}.`;
 }
 
-module.exports = { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent };
+module.exports = { calendarAnswer, calendarDayRequest, calendarEditingConfigured, checkGoogleCalendar, editEvent, googleCalendarId };
