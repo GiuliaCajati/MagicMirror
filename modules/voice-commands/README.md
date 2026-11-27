@@ -23,6 +23,16 @@ This checkout already enables `voice-commands`, `workout`, and `calendar-panel` 
 
 Run the setup script again if you already had voice commands installed. It reuses the small command model and downloads the 128 MB English dictation model used for titles and flexible phrasing.
 
+### A more natural voice
+
+On a 64-bit Pi, install Piper from the MagicMirror checkout as the desktop user.
+
+```sh
+bash modules/voice-commands/setup.sh --piper
+```
+
+Restart MagicMirror and say **Hey Magic, help**. Piper uses the Lessac English voice and plays through the default PipeWire output. The Pi generates replies offline and falls back to eSpeak NG if Piper is unavailable. [Piper voice samples](https://rhasspy.github.io/piper-samples/)
+
 ### Hearing the wake phrase across the room
 
 The existing Vosk decoders can corroborate the exact wake phrase when one of them is unsure about a word. Check `wpctl status` on the Pi and confirm the reSpeaker is the default **source**. Use the on-screen transcript to test from where you stand.
@@ -78,7 +88,7 @@ node --run assistant:setup
 
 Enter Dylan's PC hostname or LAN IP. A bare address uses port `11434`. A full URL can specify another port. The Pi checks `/api/tags`, lists the downloaded local models, and saves your selection in `~/.config/magicmirror/assistant.json`. If setup cannot reach Ollama, check that the PC is awake, Ollama is listening on the LAN interface, and Windows Firewall allows the Pi to connect. [Ollama’s Windows and network setup](https://docs.ollama.com/faq#how-do-i-configure-ollama-server)
 
-Say **“Hey Magic, phone a friend”**, wait for **Listening…**, and ask one question in your normal voice. The Pi sends the question text to Dylan’s Ollama and displays the short answer while eSpeak NG speaks it through the Pi's audio output. The microphone listener discards input while speaking and resumes automatically. If the PC is asleep or Ollama times out, the mirror shows a short message and returns to normal commands.
+Say **“Hey Magic, phone a friend”**, wait for **Listening…**, and ask one question in your normal voice. The Pi sends the question text to Dylan’s Ollama, then displays the short answer and reads it aloud with the mirror’s voice. The microphone listener discards input while speaking and resumes automatically. If the PC is asleep or Ollama times out, the mirror shows a short message and returns to normal commands.
 
 Turn the provider off at any time with `node --run assistant:setup -- --disable`. Run setup again to enable it. This also disables the older optional flexible-command fallback.
 

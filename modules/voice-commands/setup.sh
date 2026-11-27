@@ -4,6 +4,27 @@ set -eu
 module_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 data_dir="$module_dir/.voice-data"
 
+if [ "${1:-}" = "--piper" ]; then
+	if ! command -v pw-play >/dev/null 2>&1; then
+		echo "Install pipewire-bin on the Pi for Piper playback." >&2
+		exit 1
+	fi
+	python3 -m venv "$data_dir/.piper-venv"
+	piper_python="$data_dir/.piper-venv/bin/python"
+	"$piper_python" -m pip install --disable-pip-version-check --only-binary=:all: 'piper-tts==1.8.0'
+	piper_voice=en_US-lessac-medium
+	piper_voices="$data_dir/piper-voices"
+	if [ ! -s "$piper_voices/$piper_voice.onnx" ] || [ ! -s "$piper_voices/$piper_voice.onnx.json" ]; then
+		download_dir=$(mktemp -d "$data_dir/download.XXXXXX")
+		trap 'rm -rf -- "$download_dir"' EXIT
+		"$piper_python" -m piper.download_voices --download-dir "$download_dir" "$piper_voice"
+		mkdir -p "$piper_voices"
+		mv "$download_dir/$piper_voice.onnx" "$download_dir/$piper_voice.onnx.json" "$piper_voices/"
+	fi
+	echo "The Piper voice is installed. Restart MagicMirror as the desktop user."
+	exit 0
+fi
+
 for tool in python3 curl unzip; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "Missing $tool. Install python3-venv, curl, and unzip on the Pi." >&2

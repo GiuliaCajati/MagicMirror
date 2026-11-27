@@ -1,4 +1,12 @@
 const { spawn } = require("node:child_process");
+const { existsSync } = require("node:fs");
+const { mkdtemp, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+
+const voiceData = join(__dirname, ".voice-data");
+const piperPython = join(voiceData, ".piper-venv", "bin", "python");
+const piperModel = join(voiceData, "piper-voices", "en_US-lessac-medium.onnx");
 
 async function askAssistant (question, { url, model }, signal) {
 	try {
@@ -47,7 +55,26 @@ function playAudio (executable, args, input, signal) {
 	});
 }
 
-function speakReply (text, signal) {
+async function speakReply (text, signal) {
+	signal.throwIfAborted();
+	if (existsSync(piperPython) && existsSync(piperModel) && existsSync(`${piperModel}.json`)) {
+		try {
+			const directory = await mkdtemp(join(tmpdir(), "magicmirror-speech-"));
+			try {
+				const wav = join(directory, "reply.wav");
+				const synthesisSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+				await playAudio(piperPython, ["-m", "piper", "-m", piperModel, "-f", wav], text, synthesisSignal);
+				signal.throwIfAborted();
+				await playAudio("pw-play", [wav], "", signal);
+			} finally {
+				await rm(directory, { recursive: true, force: true }).catch(() => {});
+			}
+			return;
+		} catch {
+			// Keep spoken feedback available if the optional voice fails.
+			signal.throwIfAborted();
+		}
+	}
 	return playAudio("espeak-ng", ["--stdin", "-v", "en-us", "-s", "165"], text, signal);
 }
 
