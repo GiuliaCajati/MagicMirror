@@ -1,28 +1,12 @@
 "use strict";
 
+const { controlVideo } = require("./youtube-controls.js");
 const { youtubePage } = require("./youtube-browser.js");
 const { focusDictationFieldScript } = require("./browser-dictation.js");
 
 const YOUTUBE_ORIGIN = youtubePage().origin;
 const NAVIGATION_ORIGINS = new Set([YOUTUBE_ORIGIN, "https://consent.youtube.com", "https://consent.google.com"]);
 const VIDEO_CONTROLS = new Set(["play", "pause", "rewind", "advance", "volume-up", "volume-down"]);
-
-// This runs inside the public YouTube view. YouTube can change pages without
-// reloading, so check the current origin and path here as well as in Electron.
-function controlVideo (action) {
-	if (location.origin !== "https://www.youtube.com") return;
-	if (location.pathname !== "/watch" && !location.pathname.startsWith("/shorts/")) return;
-	const video = document.querySelector("video.html5-main-video");
-	if (!video) return;
-	switch (action) {
-		case "play": return video.play();
-		case "pause": return video.pause();
-		case "rewind": video.currentTime = Math.max(0, video.currentTime - 30); break;
-		case "advance": video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 30); break;
-		case "volume-up": video.volume = Math.min(1, video.volume + 0.1); video.muted = false; break;
-		case "volume-down": video.volume = Math.max(0, video.volume - 0.1); break;
-	}
-}
 
 class YouTubePanel {
 	attach (window, electron, mirrorUrl, onError) {

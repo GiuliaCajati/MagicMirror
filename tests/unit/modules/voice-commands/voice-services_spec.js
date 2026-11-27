@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import CalendarVoice from "../../../../modules/calendar-panel/calendar-voice";
+import MirrorAnswers from "../../../../modules/voice-commands/mirror-answers";
 
 const helperPath = new URL("../../../../modules/voice-commands/node_helper.js", import.meta.url);
 
@@ -20,14 +22,18 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const realRequire = createRequire(helperPath);
 	const module = {};
 	const load = new Function("require", "module", "__dirname", "process", readFileSync(helperPath, "utf8"));
+	let screen;
 	const publicYouTube = {
-		open: vi.fn().mockResolvedValue(undefined),
-		openGoogle: vi.fn().mockResolvedValue(undefined),
-		openChatGPT: vi.fn().mockResolvedValue(undefined),
-		close: vi.fn().mockResolvedValue(undefined),
-		play: vi.fn().mockResolvedValue(undefined),
-		searchCurrent: vi.fn().mockResolvedValue(undefined),
-		searchGoogleIfActive: vi.fn().mockResolvedValue(false),
+		open: vi.fn((query) => { screen = query ? "youtube-results" : "youtube"; return Promise.resolve(); }),
+		openGoogle: vi.fn(() => { screen = "google"; return Promise.resolve(); }),
+		openChatGPT: vi.fn(() => { screen = "chatgpt"; return Promise.resolve(); }),
+		close: vi.fn(() => { screen = null; return Promise.resolve(); }),
+		screen: vi.fn(() => Promise.resolve(screen)),
+		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
+		results: vi.fn().mockResolvedValue({ count: 3 }),
+		controlYouTube: vi.fn().mockResolvedValue(true),
+		submitSearchField: vi.fn().mockResolvedValue(null),
+		setTimer: vi.fn(),
 		typeText: vi.fn().mockResolvedValue(true),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
@@ -58,14 +64,15 @@ function setupHelper (runtime = process, dependencies = {}) {
 /**
  * Attach a recognizer that acknowledges question and resume modes.
  * @param {object} helper Voice helper.
+ * @param {boolean} holdMute Wait for the test to acknowledge mute mode.
  * @returns {EventEmitter} The simulated recognizer.
  */
-function attachRecognizer (helper) {
+function attachRecognizer (helper, holdMute = false) {
 	const recognizer = new EventEmitter();
 	recognizer.stdin = {
 		writable: true,
 		write: vi.fn((mode) => {
-			if (mode !== "M") queueMicrotask(() => helper.handleRecognition({ mode }));
+			if (mode !== "M" || !holdMute) queueMicrotask(() => helper.handleRecognition({ mode }));
 		})
 	};
 	helper.recognizer = recognizer;
@@ -75,7 +82,7 @@ function attachRecognizer (helper) {
 describe("voice command services", () => {
 	it("captures one question, calls local Ollama chat, and mutes the recognizer before speech", async () => {
 		const helper = setupHelper();
-		const recognizer = attachRecognizer(helper);
+		const recognizer = attachRecognizer(helper, true);
 		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
 		const answer = "A short walk is a good place to start.";
 		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ message: { content: answer } }) });
@@ -131,7 +138,7 @@ describe("voice command services", () => {
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "OPEN_CALENDAR");
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "START_WORKOUT");
 		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "PAUSE_WORKOUT");
-		expect(helper.publicYouTube.open.mock.calls).toEqual([[undefined], ["beginner Pilates & stretching"]]);
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[], ["beginner Pilates & stretching"]]);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
@@ -151,47 +158,48 @@ describe("voice command services", () => {
 		expect(recognizer.stdin.write).not.toHaveBeenCalled();
 	});
 
-	it("opens and searches YouTube in the desktop workout panel without Chromium or Ollama", async () => {
+	it("opens Chromium on the desktop, scrolls, and verifies the newly numbered selection", async () => {
 		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
 		helper.youtubePanel.available = true;
-		const fetchMock = vi.fn().mockRejectedValue(new TypeError("Connection refused"));
+		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
+		const say = (dictation, dialogueContinuation = false) => helper.handleRecognition({ dictation, dialogueContinuation });
 
-		await helper.handleUtterance({ dictation: "play" });
-		await helper.handleUtterance({ dictation: "open youtube" });
-		await helper.handleUtterance({ dictation: "search youtube for 20-minute Pilates & stretching" });
-		await helper.handleUtterance({ dictation: "close youtube" });
+		await say("open youtube");
+		expect(helper.speakReply).toHaveBeenLastCalledWith("What should I search for?", expect.any(AbortSignal));
+		expect(recognizer.stdin.write.mock.calls).toEqual([["M"], ["F"]]);
 
-		const notifications = helper.sendSocketNotification.mock.calls.map(([, command]) => command);
-		expect(notifications).toEqual([
-			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "play", query: undefined } },
-			"CLOSE_YOUTUBE_RESULTS",
-			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "home", query: undefined } },
-			"CLOSE_YOUTUBE_RESULTS",
-			{ action: "OPEN_YOUTUBE_PANEL", value: { action: "search", query: "20-minute Pilates & stretching" } },
-			"CLOSE_YOUTUBE_RESULTS",
-			"CLOSE_YOUTUBE_PANEL"
-		]);
-		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
-		expect(helper.publicYouTube.play).not.toHaveBeenCalled();
+		await say("twenty minute cycling workout", true);
+		expect(helper.publicYouTube.open).toHaveBeenLastCalledWith("twenty minute cycling workout");
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Say a number, part of a title, or scroll down.", expect.any(AbortSignal));
+		await say("scroll a little", true);
+		helper.publicYouTube.results.mockResolvedValueOnce({ id: "second-visible-video" });
+		let playback;
+		helper.publicYouTube.controlYouTube.mockReturnValueOnce(new Promise((resolve) => { playback = resolve; }));
+		const selecting = say("play the second one", true);
+		await vi.waitFor(() => expect(helper.publicYouTube.controlYouTube).toHaveBeenCalledWith("play", "second-visible-video", expect.any(AbortSignal)));
+		expect(helper.speakReply).not.toHaveBeenCalledWith("Playing.", expect.any(AbortSignal));
+		playback(true);
+		await selecting;
+		expect(helper.speakReply).toHaveBeenLastCalledWith("Playing.", expect.any(AbortSignal));
+		expect(helper.publicYouTube.results.mock.calls.map((args) => args.slice(0, 2))).toEqual([["scroll", 1], ["select", 2]]);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("routes a short search to the bottom YouTube pane unless the managed Google tab is active", async () => {
+	it("types YouTube in Google, submits the displayed field, and accepts a one-sentence search", async () => {
 		const helper = setupHelper();
-		helper.youtubePanel.available = true;
-		helper.publicYouTube.searchGoogleIfActive.mockResolvedValueOnce(true);
-		await helper.handleUtterance({ dictation: "search for New York pizza" });
-		expect(helper.publicYouTube.searchGoogleIfActive).toHaveBeenCalledExactlyOnceWith("New York pizza");
-		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+		await helper.handleUtterance({ dictation: "open google" });
+		await helper.handleUtterance({ dictation: "type YouTube", dialogueContinuation: true });
+		expect(helper.publicYouTube.typeText).toHaveBeenCalledWith("YouTube", expect.any(AbortSignal));
+		expect(helper.publicYouTube.openGoogle.mock.calls).toEqual([[]]);
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_FEEDBACK", { state: "query", text: "YouTube" });
 
-		helper.youtubePanel.opened = true;
-		await helper.handleUtterance({ dictation: "search for chair yoga" });
-		expect(helper.publicYouTube.searchGoogleIfActive).toHaveBeenCalledTimes(1);
-		expect(helper.sendSocketNotification).toHaveBeenCalledExactlyOnceWith("VOICE_COMMAND", {
-			action: "OPEN_YOUTUBE_PANEL",
-			value: { action: "search", query: "chair yoga" }
-		});
+		helper.publicYouTube.submitSearchField.mockResolvedValueOnce({ google: true, query: "YouTube" });
+		await helper.handleUtterance({ dictation: "search", dialogueContinuation: true });
+		await helper.handleUtterance({ dictation: "google New York pizza" });
+		expect(helper.publicYouTube.openGoogle.mock.calls).toEqual([[], ["YouTube"], ["New York pizza"]]);
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 	});
 
 	it("types literal text locally in the active managed browser or YouTube pane", async () => {
@@ -204,9 +212,9 @@ describe("voice command services", () => {
 		expect(helper.publicYouTube.typeText).toHaveBeenCalledExactlyOnceWith(text, expect.any(AbortSignal));
 		helper.youtubePanel.opened = true;
 		helper.youtubePanel.available = true;
-		await helper.handleRecognition({ dictation: "", awaiting: "type" });
-		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "type", text: "" });
-		await helper.handleRecognition({ dictation: "close all open windows", typeContinuation: true });
+		await helper.handleRecognition({ dictation: "type" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "followup", text: "Say what to type." });
+		await helper.handleRecognition({ dictation: "close all open windows", dialogueContinuation: true });
 		expect(helper.youtubePanel.typeText).toHaveBeenCalledExactlyOnceWith("close all open windows", expect.any(AbortSignal));
 		expect(helper.publicYouTube.typeText).toHaveBeenCalledTimes(1);
 		expect(helper.publicYouTube.close).not.toHaveBeenCalled();
@@ -249,7 +257,7 @@ describe("voice command services", () => {
 
 	it("restores the microphone and keeps the answer visible if local speech fails", async () => {
 		const helper = setupHelper();
-		const recognizer = attachRecognizer(helper);
+		const recognizer = attachRecognizer(helper, true);
 		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
 		helper.speakReply.mockRejectedValueOnce(new Error("No audio output"));
 		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
@@ -269,26 +277,123 @@ describe("voice command services", () => {
 		expect(helper.assistantTurn).toBeNull();
 	});
 
-	it("publishes wake-addressed feedback locally and sends only the indicator to YouTube", async () => {
+	it("publishes a wake preview, asks for a search, and shows the recognized query", async () => {
 		const helper = setupHelper();
 		await helper.handleRecognition({ text: "talking in the background" });
 		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
-		const runCommand = vi.spyOn(helper, "handleUtterance");
-		await helper.handleRecognition({ preview: "" });
 		await helper.handleRecognition({ preview: "search for" });
-		expect(runCommand).not.toHaveBeenCalled();
-		await helper.handleRecognition({ dictation: "", awaiting: "search" });
-		await helper.handleRecognition({ preview: "beginner Pilates" });
-		await helper.handleRecognition({ dictation: "beginner Pilates", searchContinuation: true });
-		expect(helper.sendSocketNotification.mock.calls).toEqual([
-			["VOICE_FEEDBACK", { state: "listening", text: "" }],
-			["VOICE_FEEDBACK", { state: "listening", text: "search for" }],
-			["VOICE_FEEDBACK", { state: "search", text: "" }],
-			["VOICE_FEEDBACK", { state: "listening", text: "beginner Pilates" }],
-			["VOICE_FEEDBACK", { state: "heard", text: "beginner Pilates" }]
-		]);
-		expect(helper.publicYouTube.showVoiceStatus.mock.calls).toEqual([["listening"], ["search"], ["listening"], ["heard"]]);
-		expect(helper.publicYouTube.searchCurrent).toHaveBeenCalledExactlyOnceWith("beginner Pilates");
+		expect(helper.publicYouTube.showVoiceStatus).toHaveBeenLastCalledWith("listening", "");
+		await helper.handleRecognition({ dictation: "search for" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "followup", text: "What should I search for?" });
+		await helper.handleRecognition({ dictation: "beginner Pilates", dialogueContinuation: true });
+		expect(helper.publicYouTube.showVoiceStatus).toHaveBeenCalledWith("query", "beginner Pilates");
+		expect(helper.publicYouTube.open).toHaveBeenCalledExactlyOnceWith("beginner Pilates");
+	});
+
+	it("repeats and retries a prompt, then drops a cancelled or timed-out conversation", async () => {
+		const helper = setupHelper();
+		await helper.handleRecognition({ dictation: "open youtube" });
+		await helper.handleRecognition({ dictation: "repeat that", dialogueContinuation: true });
+		await helper.handleRecognition({ dictation: "try again", dialogueContinuation: true });
+		const prompts = helper.sendSocketNotification.mock.calls.filter(([, value]) => value?.state === "followup");
+		expect(prompts).toHaveLength(3);
+		expect(prompts.every(([, value]) => value.text === "What should I search for?")).toBe(true);
+
+		await helper.handleRecognition({ dictation: "cancel", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "reply", text: "Cancelled." });
+		expect(helper.dialogue).toBeNull();
+		await helper.handleRecognition({ dictation: "open youtube" });
+		await helper.handleRecognition({ followupTimedOut: true, dialogue: true });
+		await helper.handleUtterance({ dictation: "stretching", dialogueContinuation: true });
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[], []]);
+		expect(helper.dialogue).toBeNull();
+	});
+
+	it("offers up to three screen commands at a time, then more", async () => {
+		const helper = setupHelper();
+		helper.publicYouTube.screen.mockResolvedValue("youtube-results");
+		await helper.handleRecognition({ dictation: "what can I say" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "followup", text: "Try “play number two”, or “scroll down”, or “scroll up”."
+		});
+		await helper.handleRecognition({ dictation: "more", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "followup", text: "Try “search YouTube for beginner Pilates”, or “close youtube”, or “back to mirror”."
+		});
+	});
+
+	it("reports unavailable weather and cancels a ninety-second timer", async () => {
+		const helper = setupHelper();
+		await helper.handleRecognition({ dictation: "will it rain today" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "followup", text: "The forecast is unavailable." });
+		await helper.handleRecognition({ dictation: "what about tomorrow", dialogueContinuation: true });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "followup", text: "The forecast is unavailable." });
+
+		await helper.handleRecognition({ dictation: "set a 90-second rest timer" });
+		expect(helper.timerEndsAt - Date.now()).toBeGreaterThan(89_000);
+		await helper.handleRecognition({ dictation: "how much time is left" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "reply", text: "1 minute and 30 seconds left." });
+		await helper.handleRecognition({ dictation: "cancel timer" });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_TIMER", 0);
+		expect(helper.timerEndsAt).toBe(0);
+	});
+
+	it("uses the forecast location and temperature units and rejects stale data", () => {
+		const now = Date.parse("2026-11-27T02:00:00Z");
+		const forecast = {
+			receivedAt: now,
+			tempUnits: "imperial",
+			forecast: [
+				{ date: Date.parse("2026-11-26T05:00:00Z"), timeZone: "America/New_York", maxTemperature: 10, rain: 0, showers: 2 },
+				{ date: Date.parse("2026-11-27T05:00:00Z"), timeZone: "America/New_York", maxTemperature: 20, rain: 0 }
+			]
+		};
+		expect(MirrorAnswers.weatherAnswer({ forecast }, "WEATHER_HIGH", false, now)).toBe("The high today is 50 degrees Fahrenheit.");
+		expect(MirrorAnswers.weatherAnswer({ forecast }, "WEATHER_RAIN", false, now)).toBe("Rain is forecast today.");
+		expect(MirrorAnswers.weatherAnswer({ forecast }, "WEATHER_HIGH", true, now)).toBe("The high tomorrow is 68 degrees Fahrenheit.");
+		expect(MirrorAnswers.weatherAnswer({ forecast }, "WEATHER_RAIN", false, now + 31 * 60_000)).toBe("The forecast is out of date.");
+	});
+
+	it("asks only for AM or PM and refreshes the calendar after a confirmed save", async () => {
+		const calendar = { name: "Giulia and Dylan", zone: "America/New_York", add: vi.fn().mockResolvedValue({}) };
+		const helper = setupHelper(process, {
+			"../calendar-panel/calendar-voice.js": {
+				...CalendarVoice, editEvent: (...args) => CalendarVoice.editEvent(...args, calendar)
+			}
+		});
+		await helper.handleRecognition({ dictation: "add spin class tomorrow at six" });
+		expect(helper.dialogue.prompt).toBe("A.M. or P.M.?");
+		await helper.handleRecognition({ dictation: "p m", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toMatch(/Save spin class on Giulia and Dylan, .+ at 6:00 PM, for one hour\?/);
+		expect(calendar.add).not.toHaveBeenCalled();
+		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
+		expect(calendar.add).toHaveBeenCalledWith("spin class", expect.objectContaining({ _isAMomentObject: true }));
+		expect(calendar.add.mock.calls[0][1].format("HH:mm")).toBe("18:00");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
+	});
+
+	it("offers numbered calendar matches, accepts cancellation, and only deletes the confirmed occurrence", async () => {
+		const first = { id: "series1_instance", recurringEventId: "series1", etag: "first", summary: "Spin Class", start: { dateTime: "2026-11-28T08:00:00-05:00" } };
+		const second = { id: "series2_instance", recurringEventId: "series2", etag: "second", summary: "Spin Class", start: { dateTime: "2026-11-28T18:00:00-05:00" } };
+		const calendar = { name: "Giulia and Dylan", zone: "America/New_York", list: vi.fn().mockResolvedValue([first, second]), remove: vi.fn() };
+		const helper = setupHelper(process, {
+			"../calendar-panel/calendar-voice.js": {
+				...CalendarVoice, editEvent: (...args) => CalendarVoice.editEvent(...args, calendar)
+			}
+		});
+		const selectSecond = async () => {
+			await helper.handleRecognition({ dictation: "remove spin class on Saturday" });
+			expect(helper.dialogue.prompt).toMatch(/Which one\? 1, Spin Class.+8:00 AM. 2, Spin Class.+6:00 PM\./);
+			await helper.handleRecognition({ dictation: "the second one", dialogueContinuation: true });
+			expect(helper.dialogue.prompt).toBe("Remove Spin Class, Saturday, November 28, at 6:00 PM from Giulia and Dylan?");
+		};
+		await selectSecond();
+		await helper.handleRecognition({ dictation: "no", dialogueContinuation: true });
+		expect(calendar.remove).not.toHaveBeenCalled();
+		await selectSecond();
+		await helper.handleRecognition({ dictation: "yes", dialogueContinuation: true });
+		expect(calendar.remove).toHaveBeenCalledExactlyOnceWith(second);
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "VOICE_CALENDAR_REFRESH");
 	});
 
 	it("relaunches the Electron desktop once when restart is repeated", async () => {
@@ -366,7 +471,7 @@ describe("voice command services", () => {
 			.mockResolvedValueOnce(respond({ action: "RESUME_WORKOUT", url: "https://example.com/" }));
 		vi.stubGlobal("fetch", fetchMock);
 		await helper.handleUtterance({ dictation: "please do something else" });
-		await helper.handleUtterance({ dictation: "play result eight" });
+		await helper.handleUtterance({ dictation: "put on the one way down the list" });
 		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
 		await helper.handleUtterance({ dictation: "start playing the exercise video again" });
 		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_COMMAND", "RESUME_WORKOUT");
@@ -390,7 +495,7 @@ describe("voice command services", () => {
 		await helper.handleUtterance({ dictation: `search YouTube for ${query}` });
 		await helper.handleUtterance({ dictation: "close YouTube" });
 		expect(fetchMock).not.toHaveBeenCalled();
-		expect(helper.publicYouTube.open.mock.calls).toEqual([[undefined], [query]]);
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[], [query]]);
 		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
 	});
 
@@ -401,10 +506,9 @@ describe("voice command services", () => {
 		vi.stubGlobal("fetch", fetchMock);
 		const query = "20-minute beginner Pilates & stretching";
 		await helper.handleUtterance({ text: `search for ${query}` });
-		expect(helper.publicYouTube.searchCurrent).not.toHaveBeenCalled();
-		await helper.handleUtterance({ dictation: `search for ${query}` });
-		expect(helper.publicYouTube.searchCurrent).toHaveBeenCalledExactlyOnceWith(query);
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
+		await helper.handleUtterance({ dictation: `search for ${query}` });
+		expect(helper.publicYouTube.open).toHaveBeenCalledExactlyOnceWith(query);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -422,8 +526,7 @@ describe("voice command services", () => {
 
 		expect(helper.publicYouTube.openGoogle.mock.calls).toEqual([[], ["New York pizza & pasta"]]);
 		expect(helper.publicYouTube.openChatGPT).toHaveBeenCalledTimes(1);
-		expect(helper.publicYouTube.play).toHaveBeenCalledExactlyOnceWith();
-		expect(helper.publicYouTube.open).toHaveBeenCalledExactlyOnceWith("Ella Fitzgerald");
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[], ["Ella Fitzgerald"]]);
 		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});

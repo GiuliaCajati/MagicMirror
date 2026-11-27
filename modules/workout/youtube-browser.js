@@ -4,7 +4,8 @@ const { readdirSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { focusDictationFieldScript } = require("./browser-dictation.js");
+const { focusDictationFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
+const { controlVideo, visibleResults } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const GOOGLE_ORIGINS = new Set(["https://www.google.com", "https://google.com", "https://consent.google.com"]);
@@ -37,14 +38,13 @@ function submitYouTubeForm (query) {
 	return true;
 }
 
-function resumeYouTubeVideo () {
-	if (location.origin !== "https://www.youtube.com") return;
-	if (location.pathname !== "/watch" && !location.pathname.startsWith("/shorts/")) return;
-	const video = document.querySelector("video.html5-main-video");
-	if (video?.paused) video.play().catch(() => {});
+function searchFieldValue (origin) {
+	if (location.origin !== origin) return "";
+	const selector = origin === "https://www.youtube.com" ? 'input[name="search_query"]' : 'textarea[name="q"], input[name="q"]';
+	return Array.from(document.querySelectorAll(selector)).find((input) => !input.disabled && input.getClientRects().length)?.value.trim() ?? "";
 }
 
-function showBrowserVoiceStatus (state, origin) {
+function showBrowserVoiceStatus (state, origin, text) {
 	if (location.origin !== origin || !document.body) return;
 	const labels = {
 		listening: "Listening…",
@@ -53,6 +53,9 @@ function showBrowserVoiceStatus (state, origin) {
 		type: "Ready to type",
 		"type-unavailable": "Focus a text field",
 		heard: "Heard",
+		query: "Search",
+		reply: "",
+		followup: "",
 		"assistant-listening": "Listening…",
 		"assistant-thinking": "Thinking…",
 		"assistant-error": "See the mirror",
@@ -62,7 +65,7 @@ function showBrowserVoiceStatus (state, origin) {
 	let badge = document.getElementById("magicmirror-voice-status");
 	if (badge) clearTimeout(badge.hideTimer);
 	const label = labels[state];
-	if (!label) {
+	if (label === undefined || (!label && !text)) {
 		badge?.remove();
 		return;
 	}
@@ -86,9 +89,37 @@ function showBrowserVoiceStatus (state, origin) {
 		});
 		document.body.appendChild(badge);
 	}
-	badge.textContent = label;
+	badge.textContent = [label, text].filter(Boolean).join(" · ");
 	const duration = state === "heard" ? 5000 : state.startsWith("assistant-") ? 25_000 : 7500;
 	badge.hideTimer = setTimeout(() => badge.remove(), duration);
+}
+
+function showBrowserTimer (endsAt) {
+	if (!["https://www.youtube.com", "https://www.google.com", "https://google.com", "https://chatgpt.com"].includes(location.origin) || !document.body) return;
+	let timer = document.getElementById("magicmirror-rest-timer");
+	if (timer?.endsAt === endsAt) return;
+	clearInterval(timer?.tick);
+	timer?.remove();
+	if (!endsAt) return;
+	timer = document.createElement("div");
+	timer.id = "magicmirror-rest-timer";
+	timer.endsAt = endsAt;
+	timer.setAttribute("role", "timer");
+	Object.assign(timer.style, {
+		position: "fixed", bottom: "16px", right: "16px", zIndex: "2147483647", pointerEvents: "none",
+		padding: "8px 14px", background: "#161616", color: "white", borderRadius: "8px", font: "600 24px system-ui"
+	});
+	document.body.append(timer);
+	const update = () => {
+		const seconds = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+		timer.textContent = `Rest · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+		if (!seconds) {
+			clearInterval(timer.tick);
+			timer.remove();
+		}
+	};
+	timer.tick = setInterval(update, 250);
+	update();
 }
 
 function browserEnvironment (inherited) {
@@ -226,7 +257,7 @@ class ChromiumSession {
 			const { targetInfo } = await this.send("Target.getTargetInfo", { targetId: target.targetId });
 			if (targetInfo?.url !== target.url || !stillActive()) return false;
 			const { result } = await this.send("Runtime.evaluate", {
-				expression: focusDictationFieldScript,
+				expression: GOOGLE_ORIGINS.has(url.origin) ? replaceSearchFieldScript : focusDictationFieldScript,
 				contextId: executionContextId,
 				returnByValue: true
 			}, sessionId);
@@ -243,10 +274,21 @@ class ChromiumSession {
 		if (current?.origin !== YOUTUBE_ORIGIN) return this.showPage(target, homePage);
 		await this.send("Target.activateTarget", { targetId: target.targetId });
 		if (current.pathname !== "/watch" && !current.pathname.startsWith("/shorts/")) return;
-		await this.withPageSession(target.targetId, (sessionId) => this.send("Runtime.evaluate", {
-			expression: `(${resumeYouTubeVideo.toString()})()`,
-			userGesture: true
-		}, sessionId));
+		await this.evaluate(target.targetId, controlVideo, ["play"], true);
+	}
+
+	async pageUrl () {
+		if (!this.targetId) return null;
+		const { targetInfo } = await this.send("Target.getTargetInfo", { targetId: this.targetId });
+		return URL.parse(targetInfo?.url ?? "");
+	}
+
+	evaluate (targetId, fn, args, userGesture = false) {
+		const expression = `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
+		return this.withPageSession(targetId, async (sessionId) => {
+			const { result } = await this.send("Runtime.evaluate", { expression, returnByValue: true, userGesture }, sessionId);
+			return result?.value;
+		});
 	}
 
 	async showPage (target, url, useSearchForm) {
@@ -407,6 +449,68 @@ class YouTubeBrowser {
 		return typed === true;
 	}
 
+	async withCurrent (action) {
+		const launching = this.current;
+		if (!launching) return;
+		return launching.then((session) => this.navigate(launching, session, () => action(session)));
+	}
+
+	async screen () {
+		const url = await this.withCurrent((session) => session.pageUrl()).catch(() => null);
+		if (url?.origin === "https://consent.youtube.com"
+			|| (url?.origin === "https://consent.google.com" && URL.parse(url.searchParams.get("continue") ?? "")?.origin === YOUTUBE_ORIGIN)) return "youtube";
+		if (GOOGLE_ORIGINS.has(url?.origin)) return "google";
+		if (url?.origin === CHATGPT_ORIGIN) return "chatgpt";
+		if (url?.origin !== YOUTUBE_ORIGIN) return null;
+		if (url.pathname === "/results") return "youtube-results";
+		if (url.pathname === "/watch" || url.pathname.startsWith("/shorts/")) return "youtube-video";
+		return "youtube";
+	}
+
+	async submitSearchField () {
+		return this.withCurrent(async (session) => {
+			const url = await session.pageUrl();
+			if (!url || (!GOOGLE_ORIGINS.has(url.origin) && url.origin !== YOUTUBE_ORIGIN)) return null;
+			const query = await session.evaluate(session.targetId, searchFieldValue, [url.origin]);
+			return query ? { query, google: GOOGLE_ORIGINS.has(url.origin) } : null;
+		});
+	}
+
+	async results (action = "label", value, signal) {
+		return this.withCurrent(async (session) => {
+			if (signal?.aborted) return null;
+			return session.evaluate(session.targetId, visibleResults, [action, value ?? null], action === "select");
+		});
+	}
+
+	async waitForResults (query, signal) {
+		const until = Date.now() + 5500;
+		let results;
+		do {
+			results = await this.results("label", null, signal).catch(() => null);
+			if (results?.query === query && results.count > 0) return results;
+			await delay(250, undefined, { signal });
+		} while (this.current && Date.now() < until);
+		return results?.query === query ? results : null;
+	}
+
+	async controlYouTube (action, expectedId, signal) {
+		return this.withCurrent(async (session) => {
+			const until = Date.now() + 10_000;
+			let previous;
+			do {
+				if (signal?.aborted || session.closed) return false;
+				const state = await session.evaluate(session.targetId, controlVideo, [action, expectedId ?? null], action === "play").catch(() => null);
+				if (action !== "play") return Boolean(state);
+				// Confirm the requested video's clock advances outside an ad.
+				if (state?.playing && previous?.playing && state.id === previous.id && state.time > previous.time) return true;
+				previous = state;
+				await delay(350, undefined, { signal });
+			} while (Date.now() < until);
+			return false;
+		});
+	}
+
 	play () {
 		return this.openOrUseCurrent(youtubePage().href, (session) => session.play());
 	}
@@ -420,7 +524,7 @@ class YouTubeBrowser {
 		return this.navigate(launching, session, () => action(session));
 	}
 
-	async showVoiceStatus (state) {
+	async showVoiceStatus (state, text = "") {
 		const launching = this.current;
 		if (!launching) return;
 		const update = Symbol();
@@ -429,7 +533,7 @@ class YouTubeBrowser {
 		if (launching !== this.current || session.closed || !session.targetId) return;
 		const { targetInfo } = await session.send("Target.getTargetInfo", { targetId: session.targetId });
 		const origin = URL.parse(targetInfo?.url ?? "")?.origin;
-		const showDictationStatus = DICTATION_STATUS_ORIGINS.has(origin) && (state === "type" || state === "type-unavailable");
+		const showDictationStatus = DICTATION_STATUS_ORIGINS.has(origin) && ["type", "type-unavailable", "query", "reply", "followup"].includes(state);
 		if (!origin || (origin !== YOUTUBE_ORIGIN && !showDictationStatus && origin !== session.dictationBadgeOrigin)) return;
 		if (this.voiceStatusUpdate !== update || launching !== this.current) return;
 		await session.withPageSession(session.targetId, (sessionId) => {
@@ -437,9 +541,26 @@ class YouTubeBrowser {
 			session.dictationBadgeOrigin = showDictationStatus ? origin : null;
 			const visibleState = origin === YOUTUBE_ORIGIN || showDictationStatus ? state : "";
 			return session.send("Runtime.evaluate", {
-				expression: `(${showBrowserVoiceStatus.toString()})(${JSON.stringify(visibleState)}, ${JSON.stringify(origin)})`
+				expression: `(${showBrowserVoiceStatus.toString()})(${JSON.stringify(visibleState)}, ${JSON.stringify(origin)}, ${JSON.stringify(text)})`
 			}, sessionId);
 		});
+	}
+
+	setTimer (endsAt) {
+		clearInterval(this.timerRefresh);
+		this.timerEndsAt = endsAt;
+		const update = async () => {
+			const launching = this.current;
+			if (!launching) return;
+			const session = await launching;
+			if (launching === this.current && this.timerEndsAt === endsAt && !session.closed && session.targetId) {
+				await session.evaluate(session.targetId, showBrowserTimer, [endsAt]);
+			}
+		};
+		const refresh = () => update().catch(() => {});
+		refresh();
+		// A new document can replace the countdown during navigation.
+		if (endsAt) this.timerRefresh = setInterval(refresh, 2000).unref();
 	}
 
 	navigate (launching, session, show) {

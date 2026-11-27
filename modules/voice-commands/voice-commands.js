@@ -3,9 +3,22 @@ Module.register("voice-commands", {
 		return ["voice-commands.css"];
 	},
 
-	notificationReceived (notification) {
+	notificationReceived (notification, payload, sender) {
 		if (notification === "DOM_OBJECTS_CREATED") {
 			this.sendSocketNotification("GET_VOICE_STATUS");
+		} else if (notification === "CALENDAR_EVENTS" && sender?.name === "calendar") {
+			this.sendSocketNotification("VOICE_CALENDAR_DATA", payload);
+		} else if (notification === "WEATHER_UPDATED" && sender?.name === "weather") {
+			const { type, tempUnits, updateInterval } = sender.config;
+			this.sendSocketNotification("VOICE_WEATHER_DATA", {
+				type, tempUnits, updateInterval,
+				current: sender.currentWeatherObject?.simpleClone(),
+				forecast: sender.getForecastArray()?.map((entry) => entry.simpleClone())
+			});
+		} else if (notification === "CALENDAR_PANEL_OPEN" || notification === "WORKOUT_PANEL_OPEN") {
+			this.sendSocketNotification("VOICE_SCREEN", notification === "CALENDAR_PANEL_OPEN" ? "calendar" : "workout");
+		} else if (notification === "CALENDAR_PANEL_CLOSED" || notification === "WORKOUT_PANEL_CLOSED") {
+			this.sendSocketNotification("VOICE_SCREEN_CLOSED", notification === "CALENDAR_PANEL_CLOSED" ? "calendar" : "workout");
 		}
 	},
 
@@ -18,7 +31,26 @@ Module.register("voice-commands", {
 			if (!payload) this.clearFeedback();
 		} else if (notification === "VOICE_FEEDBACK") {
 			this.showFeedback(payload);
+		} else if (notification === "VOICE_TIMER") {
+			this.showTimer(payload);
 		}
+	},
+
+	showTimer (endsAt) {
+		window.clearInterval(this.timerInterval);
+		this.timer?.remove();
+		if (!endsAt) return;
+		const timer = document.createElement("div");
+		this.timer = timer;
+		timer.className = "voice-timer";
+		timer.setAttribute("role", "timer");
+		document.body.append(timer);
+		const tick = () => {
+			const seconds = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+			timer.textContent = `Rest · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+		};
+		tick();
+		this.timerInterval = window.setInterval(tick, 250);
 	},
 
 	showFeedback ({ state, text }) {
@@ -29,6 +61,9 @@ Module.register("voice-commands", {
 			"type-unavailable": "No text field available",
 			command: "Say a command",
 			heard: "Heard",
+			query: "Search",
+			reply: "Hey Magic",
+			followup: "Hey Magic",
 			"assistant-listening": "Listening…",
 			"assistant-thinking": "Thinking…",
 			"assistant-error": "Phone a friend",

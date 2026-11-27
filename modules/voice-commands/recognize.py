@@ -17,8 +17,8 @@ DEFAULT_MIC_GAIN = 1.0
 MAX_PCM_SAMPLE = 32767
 PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
+DIALOGUE_SECONDS = 14
 ASSISTANT_SECONDS = 20
-DICTATION_PROMPTS = {"search": "search", "search for": "search", "type": "type"}
 
 
 def stop_recording(_signal, _frame):
@@ -72,7 +72,7 @@ class CommandRecognizer:
         self.dictation.SetWords(True)
         self.total_bytes = 0
         self.followup_until = 0
-        self.dictation_followup = None
+        self.dialogue_followup = False
         self.assistant_until = 0
         self.next_preview = 0
         self.last_preview = None
@@ -82,6 +82,10 @@ class CommandRecognizer:
         if self.assistant_until and self.total_bytes > self.assistant_until:
             self.set_mode("R")
             return {"assistantTimedOut": True}
+        if self.followup_until and self.total_bytes > self.followup_until:
+            dialogue = self.dialogue_followup
+            self.set_mode("R")
+            return {"followupTimedOut": True, "dialogue": dialogue}
         self.commands.AcceptWaveform(chunk)
         # Use the open decoder's endpoint for both results. The command grammar
         # can otherwise see a pause in the middle of words outside its vocabulary.
@@ -127,24 +131,20 @@ class CommandRecognizer:
             result["result"] = command_words
 
         request = " ".join(word["word"] for word in request_words)
-        constrained_prompt = " ".join(word["word"] for word in command_words[2:]) if command_wake else ""
-        prompt = DICTATION_PROMPTS.get(request)
-        if not prompt and len(request_words) <= len(constrained_prompt.split()):
-            prompt = DICTATION_PROMPTS.get(constrained_prompt)
-        if addressed and (not request_words or prompt):
-            self.followup_until = self.total_bytes + FOLLOWUP_SECONDS * BYTES_PER_SECOND
-            self.dictation_followup = prompt
+        if addressed and not request_words and len(command_words) <= 2:
+            seconds = DIALOGUE_SECONDS if self.dialogue_followup else FOLLOWUP_SECONDS
+            self.followup_until = self.total_bytes + seconds * BYTES_PER_SECOND
             result["dictation"] = ""
-            result["awaiting"] = prompt or "command"
+            result["awaiting"] = "command"
             return result
 
         result["dictation"] = request
         result["dictationWords"] = request_words
-        if not addressed and self.dictation_followup and request:
-            result[f"{self.dictation_followup}Continuation"] = True
-        if addressed or request_words or result["text"]:
+        if not addressed and self.dialogue_followup and request:
+            result["dialogueContinuation"] = True
+        if addressed or request_words:
             self.followup_until = 0
-            self.dictation_followup = None
+            self.dialogue_followup = False
         return result
 
     def preview(self):
@@ -175,8 +175,8 @@ class CommandRecognizer:
     def set_mode(self, mode):
         self.commands.Reset()
         self.dictation.Reset()
-        self.followup_until = 0
-        self.dictation_followup = None
+        self.followup_until = self.total_bytes + DIALOGUE_SECONDS * BYTES_PER_SECOND if mode == "F" else 0
+        self.dialogue_followup = mode == "F"
         self.last_preview = None
         self.assistant_until = self.total_bytes + ASSISTANT_SECONDS * BYTES_PER_SECOND if mode == "Q" else 0
 
@@ -223,7 +223,7 @@ def main(model_path, dictation_path, grammar, wake_phrases):
             if not started:
                 print(json.dumps({"listening": True}), flush=True)
                 started = True
-            # Q captures one question, M discards mic frames, R restores normal commands.
+            # Q captures an assistant question, F a local answer, and M discards mic frames.
             if select.select([sys.stdin], [], [], 0)[0]:
                 controls = os.read(sys.stdin.fileno(), 4096)
                 if not controls:
@@ -237,7 +237,7 @@ def main(model_path, dictation_path, grammar, wake_phrases):
                 continue
             result = recognizer.accept(amplify_audio(audio, microphone_gain))
             if result and (result.get("text") or any(key in result for key in (
-                "preview", "dictation", "assistantQuestion", "assistantTimedOut"
+                "preview", "dictation", "assistantQuestion", "assistantTimedOut", "followupTimedOut"
             ))):
                 print(json.dumps(result), flush=True)
     finally:

@@ -64,11 +64,11 @@ describe("public YouTube workout panel", () => {
 		expect(window.contentView.addChildView).toHaveBeenCalledExactlyOnceWith(view);
 		expect(view.webContents.loadURL).toHaveBeenCalledExactlyOnceWith(homePage);
 
-		const video = { play: vi.fn().mockResolvedValue(undefined) };
+		const video = { paused: true, play: vi.fn().mockResolvedValue(undefined) };
 		view.webContents.getURL.mockReturnValue(watchPage);
-		view.webContents.executeJavaScript.mockImplementation((script) => runInNewContext(script, {
-			location: new URL(watchPage), document: { querySelector: () => video }
-		}));
+		view.webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(runInNewContext(script, {
+			URL, location: new URL(watchPage), document: { querySelector: () => video }
+		})));
 		panel.open({ action: "play" }, bounds);
 		expect(WebContentsView).toHaveBeenCalledTimes(1);
 		expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
@@ -82,12 +82,12 @@ describe("public YouTube workout panel", () => {
 		const [view] = WebContentsView.mock.instances;
 		const video = {
 			paused: false,
-			play () { this.paused = false; },
+			play () { this.paused = false; return Promise.resolve(); },
 			pause () { this.paused = true; }
 		};
 		view.webContents.getURL.mockReturnValue(watchPage);
 		view.webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(runInNewContext(script, {
-			location: new URL(watchPage), document: { querySelector: () => video }
+			URL, location: new URL(watchPage), document: { querySelector: () => video }
 		})));
 		panel.control("pause");
 		panel.control("pause");

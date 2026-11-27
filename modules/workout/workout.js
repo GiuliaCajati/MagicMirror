@@ -316,6 +316,7 @@ Module.register("workout", {
 		if (iframe) iframe.src = "about:blank";
 		this.overlay.remove();
 		this.overlay = null;
+		this.sendNotification("WORKOUT_PANEL_CLOSED");
 		this.searchResults = null;
 		window.removeEventListener("keydown", this.escapeHandler);
 		this.escapeHandler = null;

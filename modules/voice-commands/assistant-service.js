@@ -26,11 +26,11 @@ async function askAssistant (question, { url, model }, signal) {
 	}
 }
 
-function speakReply (text, signal) {
+function playAudio (executable, args, input, signal) {
 	const env = { ...process.env };
 	env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
 	return new Promise((resolve, reject) => {
-		const child = spawn("espeak-ng", ["--stdin", "-v", "en-us", "-s", "165"], {
+		const child = spawn(executable, args, {
 			env,
 			stdio: ["pipe", "ignore", "ignore"],
 			signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)])
@@ -41,10 +41,28 @@ function speakReply (text, signal) {
 		// Wait for the audio process to close, including when it is aborted.
 		child.once("close", (code) => {
 			if (code === 0 && !failure) resolve();
-			else reject(failure ?? new Error("eSpeak NG could not play audio"));
+			else reject(failure ?? new Error(`${executable} could not play audio`));
 		});
-		child.stdin.end(text);
+		child.stdin.end(input);
 	});
 }
 
-module.exports = { askAssistant, speakReply };
+function speakReply (text, signal) {
+	return playAudio("espeak-ng", ["--stdin", "-v", "en-us", "-s", "165"], text, signal);
+}
+
+function playChime (signal) {
+	const rate = 16_000;
+	const length = rate / 5;
+	const samples = Buffer.alloc(length * 4);
+	for (const [tone, frequency] of [660, 880].entries()) {
+		for (let index = 0; index < length; index++) {
+			const envelope = Math.sin(Math.PI * index / length);
+			const sample = 6500 * envelope * Math.sin(2 * Math.PI * frequency * index / rate);
+			samples.writeInt16LE(Math.round(sample), 2 * (tone * length + index));
+		}
+	}
+	return playAudio("pw-play", [`--rate=${rate}`, "--channels=1", "--format=s16", "-"], samples, signal);
+}
+
+module.exports = { askAssistant, playChime, speakReply };

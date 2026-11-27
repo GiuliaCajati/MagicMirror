@@ -90,7 +90,7 @@ class WakeRecognitionTest(unittest.TestCase):
         })
         self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
 
-    def test_type_prompt_captures_one_unaddressed_followup(self):
+    def test_local_question_captures_one_unaddressed_followup(self):
         self.recognizer.commands = Mock()
         self.recognizer.dictation = Mock()
         self.recognizer.dictation.AcceptWaveform.return_value = True
@@ -100,11 +100,19 @@ class WakeRecognitionTest(unittest.TestCase):
                 json.dumps({"text": phrase, "result": self.words(phrase, scores)})
                 for phrase, scores in transcripts
             ]
-        self.assertEqual(self.recognizer.accept(bytes(3200))["awaiting"], "type")
+        self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "type")
+        self.recognizer.set_mode("F")
         result = self.recognizer.accept(bytes(3200))
         self.assertEqual(result["dictation"], "close all open windows")
-        self.assertTrue(result["typeContinuation"])
+        self.assertTrue(result["dialogueContinuation"])
         self.assertNotIn("dictation", self.recognizer.accept(bytes(3200)))
+
+    def test_local_question_times_out_to_normal_recognition(self):
+        self.recognizer.set_mode("F")
+        self.recognizer.total_bytes = self.recognizer.followup_until
+        self.assertEqual(self.recognizer.accept(bytes(3200)), {"followupTimedOut": True, "dialogue": True})
+        self.assertFalse(self.recognizer.dialogue_followup)
+        self.assertEqual(self.recognizer.followup_until, 0)
 
 
 if __name__ == "__main__":

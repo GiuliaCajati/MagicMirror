@@ -7,7 +7,10 @@ Run these commands from the MagicMirror checkout as the desktop user who runs th
 ```sh
 git pull --ff-only origin main
 sudo apt update
-sudo apt install python3-venv curl unzip pipewire-bin
+sudo apt install python3-venv curl unzip pipewire-bin espeak-ng
+if ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
+  sudo apt install chromium
+fi
 wpctl status
 bash modules/voice-commands/setup.sh
 ```
@@ -26,52 +29,43 @@ The existing Vosk decoders can corroborate the exact wake phrase when one of the
 
 If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
-## What to say
+## Hands-free use
 
-Say **Hey Magic** followed by the command in the same breath. You can also say **Hey Magic**, pause briefly, then finish the command within seven seconds. Pause at the end so the recognizer can detect the end of the utterance. **Hey Mirror** still works. The existing open and close commands for the calendar and workout also work on their own.
+Say **Hey Magic** or **Hey Mirror**, then speak a command. **Help** or **What can I say?** gives up to three examples for the screen you’re using. Say **More** for the next examples. After a prompt, wait for the reply to finish, then answer without another wake phrase. **Repeat that**, **Try again**, and **Cancel** work during a prompt. After about 14 seconds of silence, use the wake phrase again.
 
-| Say after “Hey Magic”                                | What happens                                                                               |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Open calendar / close calendar                       | Opens or closes the calendar panel                                                         |
-| Start my workout / stop workout                      | Opens or closes the default workout                                                        |
-| Start video                                          | Plays the current workout or opens the default workout                                     |
-| Pause video / pause my workout                       | Pauses the workout player, including on a repeated pause                                   |
-| Resume my workout / keep playing                     | Resumes the workout player                                                                 |
-| Volume up / volume down                              | Adjusts the workout player's volume by 10 percentage points. Volume up also unmutes it.    |
-| Go back 30 seconds / skip ahead 30 seconds           | Seeks in the current workout video                                                         |
-| Play my smile                                        | Opens the existing `:)` workout                                                            |
-| Open Google                                          | Opens Google in the mirror's browser                                                       |
-| Google the weather tomorrow / look up New York pizza | Searches Google                                                                            |
-| Open ChatGPT                                         | Opens ChatGPT in the mirror's browser                                                      |
-| Open YouTube / close YouTube                         | Opens or closes public YouTube in the bottom workout section                               |
-| Play                                                 | Resumes a video in the bottom section or opens YouTube there                               |
-| Play beginner Pilates on YouTube                     | Shows YouTube results for the requested title in the bottom section                        |
-| Search for beginner Pilates                          | Searches Google when Google is active and YouTube otherwise                                |
-| Type explain how a solar eclipse works               | Enters the words in the open mirror browser's text field                                   |
-| Back to the mirror                                   | Closes public YouTube and the mirror's browser                                             |
-| Close all open windows / close everything            | Closes the mirror's browser, YouTube, workout, and calendar panels                         |
-| Search YouTube for 20-minute beginner Pilates        | Shows YouTube results for the full dictated request in the bottom section                  |
-| Show YouTube results for beginner Pilates            | Shows numbered titles on the mirror when a YouTube API key is configured                   |
-| Play the first one / play number two                 | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
-| Phone a friend                                       | Listens for one question and then reads and displays a short Ollama answer                 |
-| Restart / restart the mirror                         | Restarts MagicMirror when launched through Electron or PM2                                 |
-| Reboot                                               | Restarts the entire Pi                                                                     |
+Say **Open Google**, then **Type YouTube** and **Search**. The search field shows the dictated text. Say **Type** with a corrected query to replace it. **Google [topic]** searches directly. **Open ChatGPT** continues to use the dedicated public browser, and **Type [words]** enters text in its focused field without submitting.
 
-The bottom workout section holds saved workouts, public YouTube pages, and videos you open from YouTube search. The workout panel's **Open YouTube** button and voice command use the same signed-out session in the MagicMirror desktop app. Pause, resume, seek, and volume adjust the video in that section.
+Say **Open YouTube** and answer **What should I search for?** with a title or topic. The dedicated Chromium window numbers the videos visible in YouTube’s results. Say **Scroll a little**, **Scroll up**, **Play number two**, or a distinctive part of a visible title. After scrolling, use the numbers now on screen. In playback, say **Pause**, **Resume**, **Volume up**, **Volume down**, **Back to results**, or **Close YouTube**. **Back to mirror** closes the managed browser and mirror panels. This flow uses the existing incognito Chromium session at `~/.config/magicmirror-public-youtube`.
 
-Google and ChatGPT use the dedicated Chromium window. When MagicMirror runs in server-only mode, public YouTube also uses that window. The window needs `chromium` or `chromium-browser` and uses an incognito session with its own data directory at `~/.config/magicmirror-public-youtube`. ChatGPT sign-in depends on your region and network. **Phone a friend** uses the mirror's local Ollama setup. [ChatGPT sign-in help](https://help.openai.com/en/articles/9125172-the-chatgpt-home-page)
+The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.
 
-Say **“Hey Magic, search for”** and then say the topic on its own within seven seconds. You can also say the whole request together. The short phrase searches Google when its tab is active and opens YouTube results otherwise. Say **“Google”** followed by a topic to choose Google directly. Rerun `bash modules/voice-commands/setup.sh` and restart MagicMirror to apply the shorter recognition delay if you are upgrading an older installation.
+**Open calendar**, **What’s next?**, and **What’s on tomorrow?** use the existing calendar feed. **How’s the weather?**, **What’s the high today?**, and **Will it rain today?** use the mirror’s weather data. After a weather answer, **What about tomorrow?** keeps the same subject.
 
-Open Google, ChatGPT, or YouTube, then say **“Hey Magic, type”** followed by your words. You can also wait for **Say what to type** and speak within seven seconds. The command inserts the recognized text at the cursor or in the page's main search or chat box. For another site in the same mirror tab, focus its text field first. Dictating leaves the text ready for you to review and send.
+You can say **Restart the mirror** when using Electron or PM2, and **Reboot** still uses the Pi desktop user’s existing system permissions.
 
-After the wake phrase, a small panel on the mirror shows live words as they are recognized. The final transcript appears under **Heard** and clears after five seconds. The submitted search appears in YouTube’s own search box.
+## Enable Google Calendar edits
 
-Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
+1. In Google Cloud, enable the Google Calendar API and create a dedicated service account with a JSON key. Keep the key on the Pi at `~/.config/magicmirror/calendar-service-account.json`. [Google’s service account setup](https://developers.google.com/identity/protocols/oauth2/service-account)
+2. From Google Calendar settings, share the writable calendar with the service account’s email and grant **Make changes to events**. Choose the calendar already shown on the mirror and copy its **Calendar ID** from **Integrate calendar**. [Google Calendar sharing permissions](https://developers.google.com/workspace/calendar/api/concepts/sharing)
+3. As the Pi’s desktop user, copy the downloaded key and add the calendar ID to the existing voice environment file.
 
-The existing `url` and `smileUrl` settings supply the default and smile workouts. To add spoken names, add a `savedWorkouts` object to the workout module's config. Set each property to an existing YouTube video or playlist URL. For example, setting a property named `morning Pilates` makes it available with “Hey Magic, play my morning Pilates.”
+```sh
+mkdir -p "$HOME/.config/magicmirror"
+install -m 600 "$HOME/Downloads/calendar-service-account.json" "$HOME/.config/magicmirror/calendar-service-account.json"
+touch "$HOME/.config/magicmirror/voice.env"
+chmod 600 "$HOME/.config/magicmirror/voice.env"
+nano "$HOME/.config/magicmirror/voice.env"
+```
 
-## Optional YouTube and Ollama settings
+Add the following line using your calendar’s ID, then make sure the existing Wayland launcher sources `voice.env` before starting MagicMirror.
+
+```sh
+export MM_GOOGLE_CALENDAR_ID='paste-your-calendar-ID-here'
+```
+
+Say **Add spin class tomorrow at six** or **Remove spin class on Saturday**. The mirror asks for missing details, offers numbered matches when needed, and reads the selected calendar and event back for confirmation. New events last one hour and use the selected calendar’s time zone. For recurring events, the selected occurrence is removed. After Google confirms a change, MagicMirror refetches its existing ICS feeds. Google may take time to publish that change in the feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
+
+## Optional assistant and YouTube API search
 
 ### Phone a friend
 
@@ -90,7 +84,7 @@ Turn the provider off at any time with `node --run assistant:setup -- --disable`
 
 ### Optional numbered YouTube results
 
-Opening YouTube, searching, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens YouTube’s results page.
+The Chromium YouTube flow uses YouTube’s public page. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens YouTube’s visible Chromium results.
 
 Keep optional settings outside the checkout. Create a private environment file as the mirror user.
 

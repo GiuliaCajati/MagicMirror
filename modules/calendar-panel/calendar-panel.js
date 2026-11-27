@@ -143,6 +143,7 @@ Module.register("calendar-panel", {
 		if (!this.panel) return;
 		this.panel.remove();
 		this.panel = null;
+		this.sendNotification("CALENDAR_PANEL_CLOSED");
 		this.panelContent = null;
 		this.periodLabel = null;
 		this.previousButton = null;

@@ -463,6 +463,7 @@ class OpenMeteoProvider {
 	#generateWeatherObjectsFromForecast (parsedData) {
 		return parsedData.daily.map((weather) => ({
 			date: weather.time,
+			timeZone: parsedData.timezone,
 			windSpeed: weather.windspeed_10m_max,
 			windFromDirection: weather.winddirection_10m_dominant,
 			sunrise: weather.sunrise,
@@ -472,6 +473,7 @@ class OpenMeteoProvider {
 			maxTemperature: parseFloat(weather.temperature_2m_max),
 			weatherType: this.#convertWeatherType(weather.weathercode, true),
 			rain: weather.rain_sum != null ? parseFloat(weather.rain_sum) : null,
+			showers: weather.showers_sum != null ? parseFloat(weather.showers_sum) : null,
 			snow: weather.snowfall_sum != null ? parseFloat(weather.snowfall_sum * 10) : null,
 			precipitationAmount: weather.precipitation_sum != null ? parseFloat(weather.precipitation_sum) : null,
 			precipitationProbability: weather.precipitation_hours != null ? parseFloat(weather.precipitation_hours * 100 / 24) : null,

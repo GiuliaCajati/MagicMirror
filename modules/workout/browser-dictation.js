@@ -6,7 +6,7 @@ const primaryFields = {
 };
 
 // Keep this function self-contained for the isolated world in each managed page.
-function focusDictationField (selectors) {
+function focusDictationField (selectors, replaceSearch) {
 	if (window.top !== window || !["http:", "https:"].includes(location.protocol) || document.readyState === "loading") return false;
 
 	function focusedElement () {
@@ -31,17 +31,20 @@ function focusDictationField (selectors) {
 	}
 
 	const focused = focusedElement();
-	if (canTypeInto(focused)) return true;
-	if (focused?.isContentEditable || focused?.matches("input, textarea, select, [contenteditable], iframe, frame")) return false;
+	if (!replaceSearch && canTypeInto(focused)) return true;
+	if (!replaceSearch && (focused?.isContentEditable || focused?.matches("input, textarea, select, [contenteditable], iframe, frame"))) return false;
 
 	const selector = selectors[location.origin];
 	if (!selector) return false;
 	const primary = Array.from(document.querySelectorAll(selector)).filter(canTypeInto);
 	if (primary.length !== 1) return false;
 	primary[0].focus({ preventScroll: true });
-	return focusedElement() === primary[0] && canTypeInto(primary[0]);
+	if (focusedElement() !== primary[0] || !canTypeInto(primary[0])) return false;
+	if (replaceSearch) primary[0].select();
+	return true;
 }
 
 const focusDictationFieldScript = `(${focusDictationField.toString()})(${JSON.stringify(primaryFields)})`;
+const replaceSearchFieldScript = `(${focusDictationField.toString()})(${JSON.stringify(primaryFields)}, true)`;
 
-module.exports = { focusDictationFieldScript };
+module.exports = { focusDictationFieldScript, replaceSearchFieldScript };

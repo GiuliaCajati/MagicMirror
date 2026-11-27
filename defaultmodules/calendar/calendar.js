@@ -170,6 +170,10 @@ Module.register("calendar", {
 	notificationReceived (notification, payload) {
 		if (notification === "FETCH_CALENDAR") {
 			this.sendSocketNotification(notification, { url: payload.url, id: this.identifier });
+		} else if (notification === "VOICE_CALENDAR_REFRESH") {
+			for (const { url } of this.config.calendars) {
+				this.sendSocketNotification("FETCH_CALENDAR", { url, id: this.identifier });
+			}
 		}
 	},
 

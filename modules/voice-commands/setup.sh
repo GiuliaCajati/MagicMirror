@@ -16,10 +16,10 @@ if ! command -v parec >/dev/null 2>&1 && ! command -v pw-record >/dev/null 2>&1;
 fi
 
 if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-	echo "Install Chromium for Google and ChatGPT, or for YouTube in server-only mode." >&2
+	echo "Install Chromium for browser voice controls." >&2
 fi
 if ! command -v espeak-ng >/dev/null 2>&1; then
-	echo "Install espeak-ng for spoken assistant replies." >&2
+	echo "Install espeak-ng for spoken replies." >&2
 fi
 
 mkdir -p "$data_dir"

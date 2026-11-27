@@ -79,6 +79,62 @@ function makePage (url, html) {
 }
 
 describe("public mirror Chromium launcher", () => {
+	it("relabels visible results after scrolling and plays the new second video in the managed tab", async () => {
+		const requests = [];
+		const window = makePage(resultsPage, Array.from({ length: 4 }, (_, index) => `
+			<ytd-video-renderer><a id="video-title" href="/watch?v=video${index}">Cycling title ${index}</a></ytd-video-renderer>
+		`).join(""));
+		const { document } = window;
+		const links = [...document.querySelectorAll("a")];
+		let scroll = 0;
+		let time = 0;
+		Object.defineProperty(window, "innerHeight", { value: 300 });
+		window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
+		window.scrollBy = ({ top }) => { scroll += top; };
+		document.elementFromPoint = (_x, y) => links.find((link) => {
+			const { top, bottom } = link.getBoundingClientRect();
+			return top <= y && y < bottom;
+		});
+		const picked = vi.fn();
+		for (const [index, link] of links.entries()) {
+			link.getBoundingClientRect = () => ({ left: 10, right: 240, top: index * 150 + 25 - scroll, bottom: index * 150 + 95 - scroll });
+			link.addEventListener("click", (event) => {
+				event.preventDefault();
+				picked(index);
+				window.history.pushState({}, "", link.href);
+				const video = document.createElement("video");
+				video.className = "html5-main-video";
+				Object.defineProperties(video, {
+					paused: { value: false },
+					readyState: { value: 4 },
+					currentTime: { get: () => ++time }
+				});
+				document.body.append(video);
+			});
+		}
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(resultsPage, requests, (expression) => window.eval(expression)), home, env
+		});
+		try {
+			await browser.open(query);
+			const labels = () => Array.from(document.querySelectorAll("#magicmirror-youtube-numbers span"), (badge) => badge.textContent);
+			expect(await browser.waitForResults(query)).toMatchObject({ count: 2, query });
+			expect(labels()).toEqual(["1", "2"]);
+			expect(await browser.results("scroll", 1)).toMatchObject({ count: 2 });
+			expect(labels()).toEqual(["1", "2"]);
+			const ambiguous = await browser.results("select", "cycling");
+			expect(ambiguous.matches.map(({ title }) => title)).toEqual(["Cycling title 1", "Cycling title 2"]);
+			expect(picked).not.toHaveBeenCalled();
+			expect(await browser.results("select", 2)).toEqual({ id: "video2" });
+			expect(picked).toHaveBeenCalledExactlyOnceWith(2);
+			expect(await browser.controlYouTube("play", "video2")).toBe(true);
+			expect(requests.filter(({ method }) => method === "Target.attachToTarget").every(({ params }) => params.targetId === "youtube-tab")).toBe(true);
+		} finally {
+			await browser.close();
+			window.close();
+		}
+	});
+
 	it.each([
 		[undefined, homePage],
 		[query, resultsPage]
@@ -333,6 +389,7 @@ describe("public mirror Chromium launcher", () => {
 		const watchPage = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 		const video = { paused: true, play: vi.fn().mockResolvedValue(undefined) };
 		const evaluate = (expression) => runInNewContext(expression, {
+			URL,
 			location: new URL(watchPage),
 			document: { querySelector: () => video }
 		});

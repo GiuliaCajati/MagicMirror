@@ -117,9 +117,22 @@ describe("mirror voice commands", () => {
 		expect(matchCommand(phrase)).toEqual({ action, value });
 	});
 
-	it("leaves out-of-range numbered selections out of YouTube title search", () => {
-		expect(interpretUtterance({ dictation: "play result eight" }).command).toBeNull();
-		expect(interpretUtterance({ dictation: "play number nine" }).command).toBeNull();
+	it("leaves the range of visible result numbers to the browser", () => {
+		expect(matchCommand("play result eight")).toEqual({ action: "PLAY_YOUTUBE_RESULT", value: 8 });
+		expect(matchCommand("play number nine")).toEqual({ action: "PLAY_YOUTUBE_RESULT", value: 9 });
+		expect(matchCommand("play number eleventy")).toBeNull();
+	});
+
+	it.each([
+		["what can I say", "HELP"],
+		["go down", "SCROLL_DOWN"],
+		["scroll a little", "SCROLL_DOWN"],
+		["could you go up please", "SCROLL_UP"],
+		["what’s on tomorrow?", "CALENDAR_TOMORROW"],
+		["how is the weather", "WEATHER_NOW"],
+		["how about tomorrow", "ABOUT_TOMORROW"]
+	])("matches the natural wording %j", (dictation, action) => {
+		expect(interpretUtterance({ dictation }).command).toBe(action);
 	});
 
 	it("uses free dictation after wake and retains the constrained path for bare legacy commands", () => {
@@ -170,18 +183,9 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text, result, dictation, dictationWords })).toEqual({ command: null });
 	});
 
-	it("uses a separate search follow-up as the query", () => {
-		const dictation = "beginner Pilates without equipment";
-		expect(interpretUtterance({ dictation, searchContinuation: true }).command)
-			.toEqual({ action: "SEARCH_CURRENT_SITE", value: dictation });
-		expect(interpretUtterance({ text: dictation }).command).toBeNull();
-	});
-
-	it("treats the next phrase after a bare type request as literal text", () => {
-		expect(interpretUtterance({ dictation: "close all open windows", typeContinuation: true }).command)
-			.toEqual({ action: "TYPE_TEXT", value: "close all open windows" });
-		expect(interpretUtterance({ dictation: "type" }).command).toBeNull();
-		expect(interpretUtterance({ text: "type close all open windows" }).command).toBeNull();
+	it("lets the router prompt for bare searches and dictation", () => {
+		expect(interpretUtterance({ dictation: "search for" }).command).toEqual({ action: "SEARCH_CURRENT_SITE", value: "" });
+		expect(interpretUtterance({ dictation: "type" }).command).toEqual({ action: "TYPE_TEXT", value: "" });
 		expect(interpretUtterance({ dictation: "don't type hello" }).command).toBeNull();
 	});
 

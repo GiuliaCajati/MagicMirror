@@ -35,7 +35,7 @@ const fixedPhrases = new Map([
 	["PLAY_MEDIA", ["play", "press play", "play something"]],
 	["CLOSE_YOUTUBE", ["close youtube", "close you tube"]],
 	["CLOSE_ALL_WINDOWS", ["close all open windows", "close all the open windows", "close all windows", "close all the windows", "close all browser windows", "close everything"]],
-	["CLOSE_BROWSER", ["close browser", "close the browser", "back to mirror", "back to the mirror", "show the mirror"]]
+	["CLOSE_BROWSER", ["back to mirror", "back to the mirror", "show the mirror", "close browser", "close the browser"]]
 ]);
 for (const [action, targets] of browserTargets) {
 	const phrases = targets.flatMap((target) => browserOpeningVerbs.map((verb) => `${verb} ${target}`));
@@ -43,6 +43,26 @@ for (const [action, targets] of browserTargets) {
 }
 fixedPhrases.get("OPEN_YOUTUBE").push("youtube", "you tube", "play youtube", "play you tube", "play on youtube", "play on you tube");
 fixedPhrases.get("OPEN_GOOGLE").push("google", "search google", "search on google");
+const fixedActions = [...Object.values(actions).flatMap(Object.keys), ...fixedPhrases.keys()];
+const localPhrases = new Map([
+	["HELP", ["help", "what can i say", "what commands can i say"]],
+	["MORE_HELP", ["more", "more commands", "more examples"]],
+	["REPEAT", ["repeat that", "say that again"]],
+	["TRY_AGAIN", ["try again", "start over"]],
+	["CANCEL", ["cancel", "never mind", "nevermind"]],
+	["SCROLL_DOWN", ["scroll down", "go down", "scroll a little", "scroll down a little"]],
+	["SCROLL_UP", ["scroll up", "go up", "scroll up a little"]],
+	["BACK_TO_RESULTS", ["back to results", "go back to results", "show the results"]],
+	["CALENDAR_NEXT", ["what s next", "what is next", "next event", "what s next on the calendar"]],
+	["CALENDAR_TOMORROW", ["what s on tomorrow", "what is on tomorrow", "what s on the calendar tomorrow"]],
+	["WEATHER_NOW", ["how s the weather", "how is the weather", "what s the weather", "weather"]],
+	["WEATHER_HIGH", ["what s the high today", "what is the high today", "high today"]],
+	["WEATHER_RAIN", ["will it rain today", "is it going to rain today", "rain today"]],
+	["WEATHER_TOMORROW", ["weather tomorrow", "what s the weather tomorrow", "how s the weather tomorrow"]],
+	["ABOUT_TOMORROW", ["what about tomorrow", "how about tomorrow"]],
+	["TIMER_LEFT", ["how much time is left", "how much time is left on the timer", "time left", "timer status"]],
+	["TIMER_CANCEL", ["cancel timer", "cancel the timer", "stop the timer"]]
+]);
 const localOnlyPhrases = new Map([
 	["phone a friend", "PHONE_A_FRIEND"],
 	["restart", "RESTART_MIRROR"],
@@ -54,14 +74,13 @@ const localOnlyPhrases = new Map([
 	["reboot the raspberry pi", "REBOOT_PI"],
 	["reboot the raspberry pie", "REBOOT_PI"]
 ]);
-const resultPhrases = [
-	["play the first one", "play number one", "play number 1", "play result one", "play result 1"],
-	["play the second one", "play number two", "play number 2", "play result two", "play result 2"],
-	["play the third one", "play number three", "play number 3", "play result three", "play result 3"]
-];
+const numbers = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const tens = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth".split(" ");
 const dictationCommands = [
 	{
 		action: "SEARCH_YOUTUBE",
+		example: "search YouTube for beginner Pilates",
 		prefixes: ["search youtube for", "search you tube for", "search on you tube for", "open you tube and search for"],
 		pattern: /^(?:search\s+(?:on\s+)?you\s*tube|open\s+you\s*tube\s+and\s+search)(?:\s+for)?(?=\s|$)/i
 	},
@@ -72,10 +91,11 @@ const dictationCommands = [
 	},
 	{
 		action: "SEARCH_CURRENT_SITE",
+		example: "search",
 		prefixes: ["search for", "search"],
 		pattern: /^search(?:\s+for)?(?=\s|$)/i
 	},
-	{ action: "TYPE_TEXT", prefixes: ["type"], pattern: /^type(?=\s|$)/i },
+	{ action: "TYPE_TEXT", example: "type YouTube", prefixes: ["type"], pattern: /^type(?=\s|$)/i },
 	{
 		action: "SHOW_YOUTUBE_RESULTS",
 		prefixes: ["show youtube results for", "show you tube results for"],
@@ -83,18 +103,41 @@ const dictationCommands = [
 	},
 	{ action: "PLAY_SAVED_WORKOUT", prefixes: ["play my"], pattern: /^play\s+my(?=\s|$)/i },
 	{
+		action: "ADD_EVENT",
+		example: "add spin class tomorrow at six",
+		prefixes: ["add", "add event", "schedule"],
+		pattern: /^(?:add(?:\s+(?:an?\s+)?event)?|schedule)(?=\s|$)/i
+	},
+	{
+		action: "REMOVE_EVENT",
+		example: "remove spin class on Saturday",
+		prefixes: ["remove", "remove event", "delete", "delete event"],
+		pattern: /^(?:remove|delete)(?:\s+(?:the\s+)?event)?(?=\s|$)/i
+	},
+	{
+		action: "SET_TIMER",
+		example: "set a 90-second rest timer",
+		prefixes: ["set a [unk] rest timer", "set a timer for [unk]", "start a timer for [unk]"],
+		pattern: /^(?:set|start)(?:\s+(?:a|the))?\s+(?:(?:rest\s+)?timer(?:\s+for)?\s*)?(?=.*\b(?:seconds?|minutes?|hours?)\b)/i,
+		grammar: (prefix) => prefix
+	},
+	{
 		action: "PLAY_YOUTUBE",
 		prefixes: ["play", "play on youtube", "play on you tube", "watch"],
 		pattern: /^(?:play|watch)(?:\s+(?:on\s+)?you\s*tube)?(?=\s|$)/i
 	}
 ];
 const negation = /^(?:(?:can|could|would) you\s+)?(?:don['’]?t|do\s+not|not|never|no)\b/i;
-const commandGrammar = ["[unk]", "please", "show me", "start me"];
+const standaloneHelp = localPhrases.get("HELP")[1];
+const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
+const legacyHelp = new Map();
 for (const [target, targetActions] of Object.entries(actions)) {
-	const verbs = Object.values(targetActions).flat();
-	for (const verb of verbs) {
-		for (const name of spokenTargets[target]) {
-			commandGrammar.push(`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`);
+	for (const [action, verbs] of Object.entries(targetActions)) {
+		legacyHelp.set(action, `${verbs[0]} ${target}`);
+		for (const verb of verbs) {
+			for (const name of spokenTargets[target]) {
+				commandGrammar.push(`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`);
+			}
 		}
 	}
 }
@@ -103,9 +146,10 @@ const spokenCommands = [
 	...commandGrammar.slice(1),
 	...Array.from(fixedPhrases.values()).flat(),
 	...localOnlyPhrases.keys(),
-	...resultPhrases.flat(),
-	"search", "search for", "type",
-	...dictationCommands.flatMap(({ prefixes }) => prefixes.map((prefix) => `${prefix} [unk]`))
+	...Array.from(localPhrases.values()).flat().map((phrase) => phrase.replace(/what s /, "what's ").replace(/how s /, "how's ")),
+	...ordinals.map((word) => `play the ${word} one`),
+	...numbers.slice(1).map((word) => `play number ${word}`),
+	...dictationCommands.flatMap(({ prefixes, grammar = (prefix) => `${prefix} [unk]` }) => prefixes.flatMap((prefix) => [prefix, grammar(prefix)]))
 ].filter((phrase) => !/\d|\b(?:chatgpt|gpt)\b/.test(phrase));
 for (const wake of wakePhrases) {
 	commandGrammar.push(wake, `${wake} [unk]`, ...spokenCommands.map((phrase) => `${wake} ${phrase}`));
@@ -130,6 +174,28 @@ function spokenRequest (transcript) {
 		.trim();
 }
 
+function normalizeSpeech (text) {
+	return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function spokenNumber (text) {
+	const phrase = normalizeSpeech(text);
+	if (/^\d+$/.test(phrase)) return Number(phrase);
+	if (numbers.includes(phrase)) return numbers.indexOf(phrase);
+	const [ten, unit, extra] = phrase.split(" ");
+	const index = tens.indexOf(ten);
+	if (index < 2 || extra || (unit && !numbers.slice(1, 10).includes(unit))) return null;
+	return index * 10 + (unit ? numbers.indexOf(unit) : 0);
+}
+
+function choiceNumber (text) {
+	const phrase = normalizeSpeech(commandRequest(text)).replace(/ please$/, "");
+	const choice = phrase.replace(/^(?:play |choose |select )?(?:the |(?:result )?number |result )?/, "").replace(/ one$/, "");
+	if (ordinals.includes(choice)) return ordinals.indexOf(choice) + 1;
+	const ordinal = choice.match(/^(\d+)(?:st|nd|rd|th)$/);
+	return ordinal ? Number(ordinal[1]) : spokenNumber(choice);
+}
+
 function commandRequest (transcript) {
 	return spokenRequest(transcript).replace(/^(?:can|could|would) you\s+(?:please\s+)?/i, "");
 }
@@ -145,25 +211,21 @@ function matchDictationPrefix (request) {
 function dictatedCommand (action, value) {
 	const query = action === "PLAY_YOUTUBE" ? value.replace(/\s+on\s+you\s*tube[.!?]*$/i, "").trim() : value;
 	if (action === "PLAY_YOUTUBE" && /^(?:result(?:\s+number)?|number)\s+\w+[.!?]*$/i.test(query)) return null;
-	return query ? { action, value: query } : null;
+	return query || ["SEARCH_CURRENT_SITE", "TYPE_TEXT", "ADD_EVENT", "REMOVE_EVENT"].includes(action) ? { action, value: query } : null;
 }
 
 function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CONFIDENCE) {
 	if (transcript.includes("[unk]")) return null;
 	const request = commandRequest(transcript);
 	if (negation.test(request)) return null;
-	const phrase = request.toLowerCase()
-		.replace(/[^a-z0-9]+/g, " ")
-		.trim()
-		.replace(/ please$/, "")
-		.replace(/\bwork out\b/g, "workout");
+	const phrase = normalizeSpeech(request).replace(/ please$/, "").replace(/\bwork out\b/g, "workout");
 	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
-	for (const [action, phrases] of fixedPhrases) {
+	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
 		if (phrases.includes(phrase)) return action;
 	}
-	const index = resultPhrases.findIndex((phrases) => phrases.includes(phrase));
-	if (index !== -1) return { action: "PLAY_YOUTUBE_RESULT", value: index + 1 };
+	const number = phrase.startsWith("play ") && choiceNumber(phrase);
+	if (number > 0) return { action: "PLAY_YOUTUBE_RESULT", value: number };
 
 	const match = phrase.match(/^([a-z]+) (?:me )?(?:(?:my|the) )?([a-z]+)$/);
 	if (match) {
@@ -178,8 +240,12 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	return dictation && dictatedCommand(dictation.action, request.slice(dictation.prefix.length).trim());
 }
 
-const legacyActions = Object.values(actions).flatMap((target) => Object.keys(target));
-const fixedActions = [...legacyActions, ...fixedPhrases.keys()];
+function helpExample (action, resultNumber = 2) {
+	if (action === "PLAY_YOUTUBE_RESULT") return `play number ${numbers[resultNumber] ?? resultNumber}`;
+	return fixedPhrases.get(action)?.[0] ?? localPhrases.get(action)?.[0]?.replace(/what s /, "what’s ").replace(/how s /, "how’s ")
+		?? dictationCommands.find((entry) => entry.action === action)?.example
+		?? legacyHelp.get(action);
+}
 
 function recoverDictatedArgument (text, words = [], dictationWords = [], minimumPrefixWords = 1) {
 	if (!text || !dictationWords.length) return null;
@@ -201,19 +267,14 @@ function recoverDictatedArgument (text, words = [], dictationWords = [], minimum
 	return dictatedCommand(openEnded.action, value);
 }
 
-function interpretUtterance ({ text, result, dictation, dictationWords, searchContinuation, typeContinuation }) {
+function interpretUtterance ({ text, result, dictation, dictationWords }) {
 	if (dictation === undefined) {
 		const constrained = text ? matchCommand(text, result) : null;
-		return { command: legacyActions.includes(constrained) ? constrained : null };
-	}
-	if (searchContinuation || typeContinuation) {
-		const value = dictation.trim();
-		const action = typeContinuation ? "TYPE_TEXT" : "SEARCH_CURRENT_SITE";
-		return { command: value ? { action, value } : null };
+		const help = constrained === "HELP" && normalizeSpeech(text) === standaloneHelp;
+		return { command: legacyHelp.has(constrained) || help ? constrained : null };
 	}
 	const request = spokenRequest(dictation);
 	if (negation.test(commandRequest(request))) return { command: null };
-	if (/^type[.!?]*$/i.test(commandRequest(request))) return { command: null };
 	const localCommand = localOnlyPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));
 	if (localCommand) return { command: localCommand };
 	// The closed grammar can recover the assistant wake command without sending it to Ollama.
@@ -224,7 +285,7 @@ function interpretUtterance ({ text, result, dictation, dictationWords, searchCo
 
 	// An explicit wake lets the constrained decoder accept a less certain command.
 	const constrained = text ? matchCommand(text, result, 0.65) : null;
-	const fixed = fixedActions.includes(constrained) || constrained?.action === "PLAY_YOUTUBE_RESULT";
+	const fixed = fixedActions.includes(constrained) || localPhrases.has(constrained) || constrained?.action === "PLAY_YOUTUBE_RESULT";
 	let command = matchCommand(request);
 	// Treat a bare “search…” as a fallback when the grammar heard a more specific prefix.
 	if (command?.action === "SEARCH_CURRENT_SITE" && matchDictationPrefix(commandRequest(request))?.prefix.toLowerCase() === "search") {
@@ -234,4 +295,4 @@ function interpretUtterance ({ text, result, dictation, dictationWords, searchCo
 	return { command, request };
 }
 
-module.exports = { commandGrammar, fixedActions, interpretUtterance, matchCommand, wakePhrases };
+module.exports = { choiceNumber, commandGrammar, fixedActions, helpExample, interpretUtterance, matchCommand, normalizeSpeech, spokenNumber, wakePhrases };

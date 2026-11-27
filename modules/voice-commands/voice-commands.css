@@ -26,3 +26,18 @@
   font-size: 14px;
   font-weight: 600;
 }
+.voice-timer {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 10020;
+  padding: 8px 14px;
+  background: #161616;
+  border: 1px solid #666;
+  border-radius: 8px;
+  color: white;
+  font:
+    600 24px system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
