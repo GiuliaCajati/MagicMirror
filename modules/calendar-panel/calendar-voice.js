@@ -153,6 +153,7 @@ async function checkGoogleCalendar (config) {
 	const calendarId = oauth ? null : googleCalendarId(config);
 	if (!oauth && !calendarId) throw new Error("Run node --run calendar:authorize to select a writable Google Calendar.");
 	const calendar = await openGoogleCalendar(undefined, calendarId);
+	if (!calendar && oauth) throw new Error("The Pi has no saved Google Calendar refresh token. Run node --run calendar:authorize and check the result in Chromium.");
 	if (!calendar) throw new Error("Run node --run calendar:authorize on the Pi desktop to authorize calendar editing.");
 	const role = await calendar.accessRole();
 	if (!writableRoles.includes(role)) throw new Error("Google did not grant write access to the selected calendar");

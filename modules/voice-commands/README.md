@@ -82,7 +82,7 @@ node --run calendar:authorize
 node --run calendar:check
 ```
 
-Run the commands as the Pi desktop user while the desktop is running. You can use its terminal or an SSH session for the same user. Enter the **MagicMirror** project ID and the exact Google account and calendar you selected. Chromium opens a private window on the Pi screen for Google consent. The command stores the refresh token in `~/.config/magicmirror/google/token.json`. The check verifies write access without changing events. Restart MagicMirror using your usual launcher after the check passes.
+Run the commands as the Pi desktop user while the desktop is running. You can use its terminal or an SSH session for the same user. Enter the **MagicMirror** project ID and the exact Google account and calendar you selected. Chromium opens a private window on the Pi screen for Google consent. Keep it open until it reports the authorization result. The command stores the refresh token in `~/.config/magicmirror/google/token.json`. The check verifies write access without changing events. Restart MagicMirror using your usual launcher after the check passes.
 
 Say **Hey Magic, add spin class tomorrow from six to seven PM** or **Hey Magic, move tomorrow’s spin class to eight PM**. The mirror uses New York time, asks when details are missing or multiple events match, and reads back the proposed change for confirmation. Moving a recurring event updates only the selected occurrence and keeps its duration. After Google saves the change, the mirror reports success and refetches the configured feeds. Google may take time to publish that change to the displayed calendar feed. [Google Calendar recurring instances](https://developers.google.com/workspace/calendar/api/guides/recurringevents)
 

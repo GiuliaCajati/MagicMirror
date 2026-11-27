@@ -125,7 +125,12 @@ async function getGoogleCalendarAccessToken (signal, selection, folder = directo
 	return cachedAccess.token;
 }
 
-async function receiveAuthorizationCode (client, accountEmail, eventScope, openBrowser) {
+function authorizationMessage ({ name, role }) {
+	const access = role === "writerWithoutPrivateAccess" ? "write access to non-private events" : "write access";
+	return `Google Calendar authorized ${access} for ${JSON.stringify(name)}.`;
+}
+
+async function finishAuthorizationInBrowser (client, accountEmail, eventScope, openBrowser, complete) {
 	const state = randomBytes(32).toString("base64url");
 	const verifier = randomBytes(32).toString("base64url");
 	const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -142,6 +147,7 @@ async function receiveAuthorizationCode (client, accountEmail, eventScope, openB
 		login_hint: accountEmail, state, code_challenge: challenge, code_challenge_method: "S256"
 	}).toString();
 	let timer;
+	let accepted = false;
 	const received = new Promise((resolve, reject) => {
 		timer = setTimeout(() => reject(new Error("Google Calendar sign-in timed out. Run the authorization command again.")), 300_000);
 		server.on("request", (request, response) => {
@@ -156,42 +162,49 @@ async function receiveAuthorizationCode (client, accountEmail, eventScope, openB
 				response.writeHead(400).end("This is not the pending MagicMirror authorization request.");
 				return;
 			}
-			response.end("Return to the Pi terminal to see the authorization result. You can close this window.");
-			if (denied) reject(new Error("Google Calendar access was declined."));
-			else resolve(code);
+			if (accepted) {
+				response.writeHead(409).end("Authorization is already being handled in the original browser tab.");
+				return;
+			}
+			accepted = true;
+			resolve({ response, code, denied });
 		});
 	});
 	try {
-		const [, code] = await Promise.all([openBrowser(auth.href), received]);
-		return { code, verifier, redirectUri };
+		const [, { response, code, denied }] = await Promise.all([openBrowser(auth.href), received]);
+		try {
+			if (denied) throw new Error("Google Calendar access was declined. Run authorization again to grant access.");
+			const result = await complete({ code, verifier, redirectUri });
+			response.end(`${authorizationMessage(result)} You can close this tab and run node --run calendar:check in your Pi terminal.`);
+			return result;
+		} catch (error) {
+			response.writeHead(400).end(`Calendar authorization failed. ${error.message}`);
+			throw error;
+		}
 	} finally {
 		clearTimeout(timer);
 		server.close();
 	}
 }
 
-async function authorizeGoogleCalendar ({ projectId, accountEmail, calendarId, permission, openBrowser, folder = directory }) {
-	if (!/^[^@\s]+@[^@\s]+$/.test(accountEmail) || !calendarId || !["owned", "shared"].includes(permission)) {
-		throw new Error("Choose the Google sign-in email, exact Calendar ID, and owned or shared permission.");
-	}
-	const client = readClient(folder);
-	if (!client) throw new Error("Place the MagicMirror Desktop app OAuth client JSON at ~/.config/magicmirror/google/credentials.json.");
-	const stat = lstatSync(folder);
-	if (!stat.isDirectory() || !isPrivate(stat)) throw new Error("Set permissions on ~/.config/magicmirror/google to 700.");
-	if (client.project_id !== projectId) throw new Error("The Desktop app client JSON does not match the supplied MagicMirror Google Cloud project ID.");
-	const eventScope = permission === "owned" ? ownedScope : sharedScope;
-	const { code, verifier, redirectUri } = await receiveAuthorizationCode(client, accountEmail, eventScope, openBrowser);
+async function saveAuthorization (client, { code, verifier, redirectUri }, { accountEmail, calendarId, permission, eventScope, folder }) {
 	const tokens = await requestToken(client, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri });
 	if (typeof tokens.refresh_token !== "string" || !tokens.refresh_token || typeof tokens.access_token !== "string" || !tokens.access_token) {
 		throw new Error("Google did not provide both Calendar tokens. Run authorization again and allow offline access.");
 	}
-	if (!String(tokens.scope).split(/\s+/).includes(eventScope)) throw new Error("Google Calendar event-editing permission was not granted.");
+	if (!String(tokens.scope).split(/\s+/).includes(eventScope)) {
+		throw new Error("Google Calendar event-editing permission was not granted. Select the Calendar permission on Google’s consent screen when you retry.");
+	}
 	const options = { headers: { Authorization: `Bearer ${tokens.access_token}` } };
 	const identity = await requestGoogle(userInfoUrl, options);
 	if (identity.email_verified !== true || typeof identity.email !== "string" || identity.email.toLowerCase() !== accountEmail.toLowerCase()) {
 		throw new Error("Google signed in to a different account. Run authorization again and select the intended account.");
 	}
-	const calendar = await requestGoogle(`${calendarUrl}/${encodeURIComponent(calendarId)}/events?maxResults=1&fields=summary,timeZone,accessRole`, options);
+	const calendar = await requestGoogle(`${calendarUrl}/${encodeURIComponent(calendarId)}/events?maxResults=1&fields=summary,timeZone,accessRole`, options).catch((error) => {
+		if (error.status === 404) throw new Error("Google could not find that calendar for the signed-in account. Check the exact Calendar ID and the account’s access.");
+		if (error.status === 403) throw new Error("Google refused access to the selected calendar. Check the account’s calendar access and the Calendar API in the MagicMirror project.");
+		throw error;
+	});
 	if (!(permission === "owned" ? calendar.accessRole === "owner" : sharedRoles.includes(calendar.accessRole))) {
 		throw new Error("The signed-in Google account does not have the chosen permission on that calendar.");
 	}
@@ -210,4 +223,18 @@ async function authorizeGoogleCalendar ({ projectId, accountEmail, calendarId, p
 	return { name: calendar.summary, role: calendar.accessRole };
 }
 
-module.exports = { authorizeGoogleCalendar, getGoogleCalendarAccessToken, googleCalendarOAuthConfigured, googleCalendarOAuthSelected, loadGoogleCalendarSelection };
+async function authorizeGoogleCalendar ({ projectId, accountEmail, calendarId, permission, openBrowser, folder = directory }) {
+	if (!/^[^@\s]+@[^@\s]+$/.test(accountEmail) || !calendarId || !["owned", "shared"].includes(permission)) {
+		throw new Error("Choose the Google sign-in email, exact Calendar ID, and owned or shared permission.");
+	}
+	const client = readClient(folder);
+	if (!client) throw new Error("Place the MagicMirror Desktop app OAuth client JSON at ~/.config/magicmirror/google/credentials.json.");
+	const stat = lstatSync(folder);
+	if (!stat.isDirectory() || !isPrivate(stat)) throw new Error("Set permissions on ~/.config/magicmirror/google to 700.");
+	if (client.project_id !== projectId) throw new Error("The Desktop app client JSON does not match the supplied MagicMirror Google Cloud project ID.");
+	const eventScope = permission === "owned" ? ownedScope : sharedScope;
+	return finishAuthorizationInBrowser(client, accountEmail, eventScope, openBrowser,
+		(exchange) => saveAuthorization(client, exchange, { accountEmail, calendarId, permission, eventScope, folder }));
+}
+
+module.exports = { authorizationMessage, authorizeGoogleCalendar, getGoogleCalendarAccessToken, googleCalendarOAuthConfigured, googleCalendarOAuthSelected, loadGoogleCalendarSelection };

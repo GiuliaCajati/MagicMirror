@@ -49,11 +49,14 @@ afterEach(async () => {
  * @param {object} settings Scenario overrides.
  * @param {string} settings.email Email returned by Google.
  * @param {string} settings.role Calendar role returned by Google.
- * @param {string} settings.scope Granted Calendar scope.
+ * @param {string} settings.scope Requested Calendar scope.
+ * @param {string} settings.grantedScope Scope Google actually grants.
+ * @param {boolean} settings.denied Whether the user declines access.
  * @returns {object} Browser and Google request mocks.
  */
-function google ({ email = accountEmail, role = "owner", scope = ownedScope } = {}) {
+function google ({ email = accountEmail, role = "owner", scope = ownedScope, grantedScope = scope, denied = false } = {}) {
 	let browserUrl;
+	const callback = { setHeader: vi.fn(), end: vi.fn(), writeHead: vi.fn().mockReturnThis() };
 	const openBrowser = vi.fn((url) => {
 		browserUrl = new URL(url);
 		expect(browserUrl.origin).toBe("https://accounts.google.com");
@@ -67,10 +70,8 @@ function google ({ email = accountEmail, role = "owner", scope = ownedScope } = 
 		const forged = { setHeader: vi.fn(), end: vi.fn(), writeHead: vi.fn().mockReturnThis() };
 		server.emit("request", { ...request, url: "/oauth2callback?state=wrong&code=forged" }, forged);
 		expect(forged.writeHead).toHaveBeenCalledWith(400);
-		const legitimate = { setHeader: vi.fn(), end: vi.fn() };
-		server.emit("request", { ...request, url: `/oauth2callback?state=${params.get("state")}&code=fixture-code` }, legitimate);
-		expect(legitimate.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
-		expect(legitimate.end.mock.calls[0][0]).not.toContain("fixture-code");
+		const result = denied ? "error=access_denied" : "code=fixture-code";
+		server.emit("request", { ...request, url: `/oauth2callback?state=${params.get("state")}&${result}` }, callback);
 	});
 	const fetch = vi.fn((url, options) => {
 		if (url === googleToken && options.body.get("grant_type") === "refresh_token") {
@@ -83,7 +84,7 @@ function google ({ email = accountEmail, role = "owner", scope = ownedScope } = 
 			expect(options.body.get("client_id")).toBe(clientId);
 			const challenge = createHash("sha256").update(options.body.get("code_verifier")).digest("base64url");
 			expect(challenge).toBe(browserUrl.searchParams.get("code_challenge"));
-			return Response.json({ scope, access_token: "fixture-access", refresh_token: "fixture-refresh" });
+			return Response.json({ scope: grantedScope, access_token: "fixture-access", refresh_token: "fixture-refresh" });
 		}
 		expect(options.headers.Authorization).toBe("Bearer fixture-access");
 		expect(options.method).toBeUndefined();
@@ -92,16 +93,38 @@ function google ({ email = accountEmail, role = "owner", scope = ownedScope } = 
 		return Response.json({ summary: "Family", timeZone: "America/New_York", accessRole: role });
 	});
 	vi.stubGlobal("fetch", fetch);
-	return { openBrowser, fetch };
+	return { openBrowser, fetch, callback };
 }
 
 describe("Google Calendar Desktop app authorization", () => {
 	it("validates the PKCE redirect and selected owner calendar, then refreshes from the private saved token", async () => {
-		const { openBrowser, fetch } = google();
-		const result = await OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder });
-		expect(result).toEqual({ name: "Family", role: "owner" });
+		const { openBrowser, fetch, callback } = google();
+		const reachedCalendar = Promise.withResolvers();
+		const releaseCalendar = Promise.withResolvers();
+		const originalFetch = fetch.getMockImplementation();
+		fetch.mockImplementation((url, options) => {
+			if (url !== googleEvents) return originalFetch(url, options);
+			reachedCalendar.resolve();
+			return releaseCalendar.promise.then(() => originalFetch(url, options));
+		});
+		const selectionAtCallback = vi.fn();
+		callback.end.mockImplementation(() => selectionAtCallback(OAuth.loadGoogleCalendarSelection(folder)));
+		const authorization = OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder });
+		await reachedCalendar.promise;
+		try {
+			expect(callback.end).not.toHaveBeenCalled();
+			expect(OAuth.loadGoogleCalendarSelection(folder)).toBeNull();
+		} finally {
+			releaseCalendar.resolve();
+		}
+		await expect(authorization).resolves.toEqual({ name: "Family", role: "owner" });
 		expect(server.listen).toHaveBeenCalledWith(0, "127.0.0.1");
 		expect(server.close).toHaveBeenCalledOnce();
+		expect(callback.setHeader).toHaveBeenCalledWith("Content-Type", "text/plain; charset=utf-8");
+		expect(callback.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
+		expect(callback.end).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Google Calendar authorized write access for"));
+		expect(callback.end.mock.calls[0][0]).not.toMatch(/fixture-(?:code|access|refresh)/);
+		expect(selectionAtCallback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ accountEmail, calendarId }));
 		const tokenFile = join(folder, "token.json");
 		expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
 		const saved = await readFile(tokenFile, "utf8");
@@ -121,17 +144,35 @@ describe("Google Calendar Desktop app authorization", () => {
 	});
 
 	it("rejects a different signed-in account before reading the calendar or saving a token", async () => {
-		const { openBrowser, fetch } = google({ email: "wrong@example.test" });
+		const { openBrowser, fetch, callback } = google({ email: "wrong@example.test" });
 		await expect(OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder })).rejects.toThrow(/different account/);
 		expect(fetch.mock.calls.map(([url]) => url)).toEqual([googleToken, userInfo]);
 		expect(OAuth.loadGoogleCalendarSelection(folder)).toBeNull();
+		expect(callback.end).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Calendar authorization failed\. .*different account/));
 	});
 
 	it("rejects read-only access without saving an authorization and rejects a different project before opening Chromium", async () => {
-		const { openBrowser } = google({ role: "reader" });
+		const { openBrowser, callback } = google({ role: "reader" });
 		await expect(OAuth.authorizeGoogleCalendar({ projectId: "another-project", accountEmail, calendarId, permission: "owned", openBrowser, folder })).rejects.toThrow(/project ID/);
 		expect(openBrowser).not.toHaveBeenCalled();
 		await expect(OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder })).rejects.toThrow(/does not have the chosen permission/);
+		expect(OAuth.loadGoogleCalendarSelection(folder)).toBeNull();
+		expect(callback.end).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Calendar authorization failed\. .*does not have the chosen permission/));
+	});
+
+	it("shows a declined consent in Chromium without exchanging a code", async () => {
+		const { openBrowser, fetch, callback } = google({ denied: true });
+		await expect(OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder })).rejects.toThrow(/access was declined/);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(callback.end).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Calendar authorization failed\. .*access was declined/));
+		expect(OAuth.loadGoogleCalendarSelection(folder)).toBeNull();
+	});
+
+	it("shows missing Calendar permission in Chromium when consent omits that scope", async () => {
+		const { openBrowser, fetch, callback } = google({ grantedScope: "openid https://www.googleapis.com/auth/userinfo.email" });
+		await expect(OAuth.authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission: "owned", openBrowser, folder })).rejects.toThrow(/event-editing permission was not granted/);
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual([googleToken]);
+		expect(callback.end).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Calendar authorization failed\. .*event-editing permission was not granted/));
 		expect(OAuth.loadGoogleCalendarSelection(folder)).toBeNull();
 	});
 

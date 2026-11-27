@@ -3,7 +3,7 @@ const { once } = require("node:events");
 const { createInterface } = require("node:readline/promises");
 const { parseArgs } = require("node:util");
 const { browserEnvironment } = require("../workout/browser-environment.js");
-const { authorizeGoogleCalendar } = require("./google-calendar-oauth.js");
+const { authorizationMessage, authorizeGoogleCalendar } = require("./google-calendar-oauth.js");
 
 async function openChromium (url, env) {
 	const args = ["--new-window", "--incognito", "--no-first-run"];
@@ -54,9 +54,8 @@ async function main () {
 		terminal.close();
 	}
 	if (!projectId) throw new Error("Enter the project ID shown for MagicMirror in Google Cloud.");
-	const { name, role } = await authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission, openBrowser: (url) => openChromium(url, env) });
-	const access = role === "writerWithoutPrivateAccess" ? "write access to non-private events" : "write access";
-	console.log(`Google Calendar authorized ${access} for ${JSON.stringify(name)}. Restart MagicMirror using your usual launcher.`);
+	const result = await authorizeGoogleCalendar({ projectId, accountEmail, calendarId, permission, openBrowser: (url) => openChromium(url, env) });
+	console.log(`${authorizationMessage(result)} Restart MagicMirror using your usual launcher.`);
 }
 
 main().catch((error) => {
