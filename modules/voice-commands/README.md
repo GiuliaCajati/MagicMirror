@@ -49,6 +49,8 @@ Say **Open YouTube** and answer **What should I search for?** with a title or to
 
 During a YouTube ad, say **Hey Magic, skip ad**. If the mirror is already listening, say **Skip ad**. The mirror waits briefly for YouTube’s Skip button and uses it when it becomes available. [YouTube ad formats](https://support.google.com/youtube/answer/2467968)
 
+During playback, say **Full screen** to fill the mirror with the video. Say **Exit full screen** to return to the bottom panel. Say **Scroll the sidebar down** or **Scroll the sidebar up** to browse YouTube’s recommended videos. In a narrow panel, YouTube may put the recommendations below the player.
+
 Say **Volume up**, **Make it quieter**, **Set the volume to fifty percent**, **Mute**, or **Unmute** for the active YouTube video or saved workout. The mirror reads back the verified player volume. Say **Speaker volume up** or **Speaker volume down** to adjust the Pi’s default audio output by five percentage points. [WirePlumber output controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
 The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.

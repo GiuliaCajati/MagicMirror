@@ -80,6 +80,35 @@ function makePage (url, html) {
 }
 
 describe("public mirror Chromium launcher", () => {
+	it("awaits fullscreen requests on the owned YouTube video tab", async () => {
+		const watchPage = "https://www.youtube.com/watch?v=video";
+		const requests = [];
+		const browser = new YouTubeBrowser({
+			launch: () => makeChromium(watchPage, requests, () => true), home, env
+		});
+		try {
+			await browser.open();
+			expect(await browser.setFullscreen(true)).toBe(true);
+			expect(await browser.setFullscreen(false)).toBe(true);
+			expect(requests).toContainEqual(expect.objectContaining({
+				method: "Target.activateTarget", params: { targetId: "youtube-tab" }
+			}));
+			expect(requests.filter(({ method }) => method === "Runtime.evaluate").map(({ params, sessionId }) => ({
+				awaitPromise: params.awaitPromise,
+				userGesture: params.userGesture,
+				sessionId
+			}))).toEqual([
+				{ awaitPromise: true, userGesture: true, sessionId: "youtube-session" },
+				{ awaitPromise: true, userGesture: false, sessionId: "youtube-session" }
+			]);
+			await browser.openGoogle();
+			expect(await browser.setFullscreen(true)).toBe(false);
+			expect(requests.filter(({ method }) => method === "Runtime.evaluate")).toHaveLength(2);
+		} finally {
+			await browser.close();
+		}
+	});
+
 	it("does not claim a skip when YouTube's visible button leaves the same ad playing", async () => {
 		const watchPage = "https://www.youtube.com/watch?v=video";
 		const requests = [];

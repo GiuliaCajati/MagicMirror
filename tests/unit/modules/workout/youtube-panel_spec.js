@@ -209,6 +209,7 @@ describe("public YouTube workout panel", () => {
 			</yt-lockup-view-model>`).join("")}</main>`, {
 			url: webContents.getURL(), runScripts: "outside-only", pretendToBeVisual: true
 		});
+		window.requestAnimationFrame = (callback) => window.setTimeout(callback, 0);
 		try {
 			const { document } = window;
 			const scroller = document.querySelector("main");
@@ -307,6 +308,51 @@ describe("public YouTube workout panel", () => {
 		expect(WebContentsView).toHaveBeenCalledTimes(1);
 	});
 
+	it("fills the mirror with the YouTube player and restores the bottom pane on Escape", async () => {
+		const { panel, window, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		const [view] = WebContentsView.mock.instances;
+		const { webContents } = view;
+		webContents.getURL.mockReturnValue(watchPage);
+		const document = {
+			fullscreenElement: null,
+			querySelector: () => ({ closest: () => player }),
+			exitFullscreen: vi.fn(() => {
+				document.fullscreenElement = null;
+				webContents.emit("leave-html-full-screen");
+				return Promise.resolve();
+			})
+		};
+		const player = {
+			contains: (element) => element === player,
+			requestFullscreen: vi.fn(() => {
+				document.fullscreenElement = player;
+				webContents.emit("enter-html-full-screen");
+				return Promise.resolve();
+			})
+		};
+		webContents.executeJavaScript.mockImplementation((script) => runInNewContext(script, {
+			URL, location: new URL(watchPage), document
+		}));
+
+		expect(await panel.setFullscreen(true)).toBe(true);
+		expect(webContents.focus).toHaveBeenCalledOnce();
+		expect(webContents.executeJavaScript).toHaveBeenCalledWith(expect.any(String), true);
+		expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 800, height: 600 });
+		window.getContentBounds.mockReturnValue({ width: 1024, height: 720 });
+		window.emit("resize");
+		panel.resize({ x: 25, y: 400, width: 990, height: 310 });
+		expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1024, height: 720 });
+		const preventDefault = vi.fn();
+		webContents.emit("before-input-event", { preventDefault }, { type: "keyDown", key: "Escape" });
+		expect(preventDefault).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(view.setBounds).toHaveBeenLastCalledWith({ x: 25, y: 400, width: 990, height: 310 }));
+		expect(document.exitFullscreen).toHaveBeenCalledOnce();
+		expect(panel.opened).toBe(true);
+		expect(await panel.setFullscreen(false)).toBe(true);
+		expect(document.exitFullscreen).toHaveBeenCalledOnce();
+	});
+
 	it("isolates public playback and blocks guest popups, downloads, and permissions", () => {
 		const { panel, WebContentsView, session, fromPartition } = makePanel();
 		panel.open({ action: "home" }, bounds);
@@ -328,6 +374,15 @@ describe("public YouTube workout panel", () => {
 		const permission = vi.fn();
 		session.setPermissionRequestHandler.mock.calls[0][0](view.webContents, "media", permission);
 		expect(permission).toHaveBeenCalledExactlyOnceWith(false);
+		const requestPermission = session.setPermissionRequestHandler.mock.calls[0][0];
+		const fullscreen = vi.fn();
+		const request = { isMainFrame: true, requestingUrl: watchPage };
+		requestPermission(view.webContents, "fullscreen", fullscreen, request);
+		requestPermission(view.webContents, "fullscreen", fullscreen, { ...request, isMainFrame: false });
+		requestPermission(view.webContents, "fullscreen", fullscreen, { ...request, requestingUrl: "https://example.com/watch?v=test" });
+		requestPermission({}, "fullscreen", fullscreen, request);
+		requestPermission(view.webContents, "automatic-fullscreen", fullscreen, request);
+		expect(fullscreen.mock.calls).toEqual([[true], [false], [false], [false], [false]]);
 		const preventDefault = vi.fn();
 		session.emit("will-download", { preventDefault });
 		expect(preventDefault).toHaveBeenCalledExactlyOnceWith();

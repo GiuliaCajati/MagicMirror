@@ -44,6 +44,10 @@ for (const [action, targets] of browserTargets) {
 fixedPhrases.get("OPEN_YOUTUBE").push("youtube", "you tube", "play youtube", "play you tube", "play on youtube", "play on you tube");
 fixedPhrases.get("OPEN_GOOGLE").push("google", "search google", "search on google");
 const fixedActions = [...Object.values(actions).flatMap(Object.keys), ...fixedPhrases.keys()];
+const sidebarPhrases = (direction) => ["sidebar", "side bar", "recommendations", "suggestions"].flatMap((label) => [
+	`scroll the ${label} ${direction}`, `scroll ${label} ${direction}`,
+	`scroll ${direction} the ${label}`, `scroll ${direction} ${label}`
+]);
 const localPhrases = new Map([
 	["HELP", ["help", "what can i say", "what commands can i say", "what can i do"]],
 	["MORE_HELP", ["more", "more commands", "more examples"]],
@@ -54,6 +58,10 @@ const localPhrases = new Map([
 	["SCROLL_UP", ["scroll up", "go up", "page up", "scroll up a little", "scroll up a bit", "scroll up a little bit"]],
 	["BACK_TO_RESULTS", ["back to results", "back to the results", "go back to results", "show the results", "back to search results"]],
 	["SKIP_YOUTUBE_AD", ["skip ad", "skip the ad", "skip this ad", "skip that ad", "skip the commercial", "skip add", "skid ad", "skid add"]],
+	["YOUTUBE_FULLSCREEN", ["full screen", "fullscreen", "go full screen", "make it full screen", "make it fullscreen", "make the video full screen", "make the video fullscreen", "put it in full screen", "enter full screen", "enter fullscreen", "full screen the video"]],
+	["YOUTUBE_EXIT_FULLSCREEN", ["exit full screen", "exit fullscreen", "leave full screen", "leave fullscreen", "back to the bottom panel", "back to the workout panel"]],
+	["YOUTUBE_SIDEBAR_DOWN", [...sidebarPhrases("down"), "scroll sidebar", "scroll side bar", "scroll the sidebar", "scroll the side bar", "scroll recommendations"]],
+	["YOUTUBE_SIDEBAR_UP", sidebarPhrases("up")],
 	["SEARCH_LAST_YOUTUBE", ["search that on youtube", "search that on you tube", "search this on youtube", "try that on youtube", "try that on you tube"]],
 	["SEARCH_LAST_GOOGLE", ["search that on google", "search this on google", "try that on google", "look that up on google", "google that"]],
 	["WORKOUT_MUTE", ["mute", "mute it", "mute the video", "mute the sound"]],
@@ -147,6 +155,8 @@ const dictationCommands = [
 const negation = /^(?:(?:can|could|would) you\s+)?(?:don['’]?t|do\s+not|not|never|no)\b/i;
 const standaloneHelp = localPhrases.get("HELP")[1];
 const scrollActions = ["SCROLL_DOWN", "SCROLL_UP"];
+const youtubePlaybackActions = ["SKIP_YOUTUBE_AD", "YOUTUBE_FULLSCREEN", "YOUTUBE_EXIT_FULLSCREEN", "YOUTUBE_SIDEBAR_DOWN", "YOUTUBE_SIDEBAR_UP"];
+const mediaContextActions = new Set([...scrollActions, ...youtubePlaybackActions, "PAUSE_WORKOUT", "RESUME_WORKOUT"]);
 const choicePhrases = [
 	...ordinals.map((word) => `play the ${word} one`),
 	...numbers.slice(1).flatMap((word) => [`play ${word}`, `play number ${word}`, `play ${word} on you tube`])
@@ -156,7 +166,7 @@ const followupPhrases = [
 	...scrollActions.flatMap((action) => localPhrases.get(action)),
 	...Object.keys(volumeActions).flatMap((action) => fixedPhrases.get(action) ?? localPhrases.get(action) ?? []),
 	...["PAUSE_WORKOUT", "RESUME_WORKOUT"].flatMap((action) => fixedPhrases.get(action)),
-	...["BACK_TO_RESULTS", "SKIP_YOUTUBE_AD", "CANCEL", "REPEAT", "TRY_AGAIN", "MORE_HELP", "SPEAKER_VOLUME_UP", "SPEAKER_VOLUME_DOWN"].flatMap((action) => localPhrases.get(action)),
+	...["BACK_TO_RESULTS", ...youtubePlaybackActions, "CANCEL", "REPEAT", "TRY_AGAIN", "MORE_HELP", "SPEAKER_VOLUME_UP", "SPEAKER_VOLUME_DOWN"].flatMap((action) => localPhrases.get(action)),
 	"type", "search", "search for", "yes", "no"
 ];
 const commandGrammar = ["[unk]", "please", "show me", "start me", standaloneHelp];
@@ -286,7 +296,7 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
 		if (phrases.includes(phrase)
-			|| ((scrollActions.includes(action) || ["PAUSE_WORKOUT", "RESUME_WORKOUT", "SKIP_YOUTUBE_AD"].includes(action)) && phrases.includes(mediaPhrase))
+			|| (mediaContextActions.has(action) && phrases.includes(mediaPhrase))
 			|| (Object.hasOwn(volumeActions, action) && phrases.includes(simpleVolume))) return action;
 	}
 	const volume = volumeCommand(mediaPhrase);

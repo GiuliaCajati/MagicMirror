@@ -70,6 +70,24 @@ function controlVideo (action, expectedId, value) {
 	};
 }
 
+async function setVideoFullscreen (enabled) {
+	if (location.origin !== "https://www.youtube.com") return false;
+	const shorts = /^\/shorts\/[^/]+/.test(location.pathname);
+	if (!shorts && (location.pathname !== "/watch" || !new URL(location.href).searchParams.get("v"))) return false;
+	if (!enabled) {
+		if (document.fullscreenElement) await document.exitFullscreen();
+		return !document.fullscreenElement;
+	}
+
+	const video = (shorts && document.querySelector("ytd-reel-video-renderer[is-active] video.html5-main-video"))
+		|| document.querySelector("video.html5-main-video");
+	const player = video?.closest("#movie_player, .html5-video-player");
+	if (!player) return false;
+	if (document.fullscreenElement && player.contains(document.fullscreenElement)) return true;
+	await player.requestFullscreen();
+	return document.fullscreenElement === player;
+}
+
 function inspectYouTubeAd (expectedId, click) {
 	if (location.origin !== "https://www.youtube.com") return null;
 	const shortId = location.pathname.match(/^\/shorts\/([^/]+)/)?.[1];
@@ -254,6 +272,57 @@ function youtubeScreen (url) {
 	return "youtube";
 }
 
+function scrollYouTubeSidebar (direction) {
+	if (location.origin !== "https://www.youtube.com" || location.pathname !== "/watch" || ![1, -1].includes(direction)) return "unavailable";
+	if (document.fullscreenElement) return "fullscreen";
+
+	// YouTube can put recommendations in a scrollable rail or below the player in the page flow.
+	const visible = (selector) => [...document.querySelectorAll(selector)].find((element) => {
+		const { width, height } = element.getBoundingClientRect();
+		return width > 0 && height > 0 && getComputedStyle(element).visibility === "visible";
+	});
+	const recommendations = visible("ytd-watch-next-secondary-results-renderer") ?? visible("#related");
+	const page = document.scrollingElement;
+	if (!recommendations || !page) return "unavailable";
+	let scroller = recommendations.querySelector('a[href*="/watch?"], a[href*="/shorts/"]') ?? recommendations;
+	while (scroller && scroller !== document.body && scroller !== page) {
+		if (scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight
+			&& /^(auto|scroll|overlay)$/.test(getComputedStyle(scroller).overflowY)) break;
+		scroller = scroller.parentElement;
+	}
+	if (!scroller || scroller === document.body) scroller = page;
+
+	const height = Math.min(innerHeight, scroller.clientHeight);
+	if (height <= 0) return "unavailable";
+	const before = scroller.scrollTop;
+	let next = before + direction * Math.round(height * 0.6);
+	const player = document.querySelector("#movie_player");
+	if (scroller === page || (player && scroller.contains(player))) {
+		const viewportTop = scroller === page ? 0 : scroller.getBoundingClientRect().top;
+		const headerBottom = document.getElementById("masthead-container")?.getBoundingClientRect().bottom ?? 0;
+		const top = Math.min(viewportTop + height - 1, Math.max(viewportTop, headerBottom));
+		const { top: listTop, bottom: listBottom } = recommendations.getBoundingClientRect();
+		const start = before + listTop - top;
+		const end = Math.max(start, before + listBottom - viewportTop - height);
+		if (direction > 0) {
+			if (listTop >= viewportTop + height) next = start;
+			next = Math.max(before, Math.min(next, end));
+		} else {
+			next = Math.min(before, Math.max(next, start));
+		}
+	} else {
+		const { top, bottom } = scroller.getBoundingClientRect();
+		if ((direction > 0 && top >= innerHeight) || (direction < 0 && bottom <= 0)) {
+			scroller.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+			return scroller.getBoundingClientRect().top !== top ? "scrolled" : "edge";
+		}
+	}
+
+	if (Math.abs(next - before) < 1) return "edge";
+	scroller.scrollBy({ top: next - before, behavior: "instant" });
+	return Math.abs(scroller.scrollTop - before) >= 1 ? "scrolled" : "edge";
+}
+
 function searchFieldValue (origin) {
 	if (location.origin !== origin) return "";
 	const selector = origin === "https://www.youtube.com" ? 'input[name="search_query"]' : 'textarea[name="q"], input[name="q"]';
@@ -305,4 +374,4 @@ async function verifyYouTubePlayback (read, action, signal, stillOpen) {
 	return false;
 }
 
-module.exports = { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen };
+module.exports = { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen };

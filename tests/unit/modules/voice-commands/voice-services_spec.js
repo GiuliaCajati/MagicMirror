@@ -33,6 +33,8 @@ function setupHelper (runtime = process, dependencies = {}) {
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
 		skipAd: vi.fn().mockResolvedValue("skipped"),
+		setFullscreen: vi.fn().mockResolvedValue(true),
+		scrollSidebar: vi.fn().mockResolvedValue("scrolled"),
 		submitSearchField: vi.fn().mockResolvedValue(null),
 		scrollGoogle: vi.fn().mockResolvedValue(true),
 		setTimer: vi.fn(),
@@ -48,6 +50,8 @@ function setupHelper (runtime = process, dependencies = {}) {
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
 		skipAd: vi.fn().mockResolvedValue("skipped"),
+		setFullscreen: vi.fn().mockResolvedValue(true),
+		scrollSidebar: vi.fn().mockResolvedValue("scrolled"),
 		submitSearchField: vi.fn().mockResolvedValue(null)
 	};
 	const readAssistantSettings = vi.fn().mockReturnValue(null);
@@ -252,6 +256,42 @@ describe("voice command services", () => {
 		helper.publicYouTube.screen.mockResolvedValue("youtube-video");
 		await helper.handleRecognition({ dictation: "help" });
 		expect(helper.dialogue.prompt).toContain("skip ad");
+		expect(helper.dialogue.prompt).toContain("full screen");
+		expect(helper.dialogue.prompt).toContain("scroll the sidebar down");
+	});
+
+	it("enters and exits fullscreen and scrolls the sidebar in the active bottom panel", async () => {
+		const helper = setupHelper();
+		helper.youtubePanel.available = helper.youtubePanel.opened = true;
+		helper.youtubePanel.screen.mockResolvedValue("youtube-video");
+		await helper.handleRecognition({ dictation: "make it full screen" });
+		expect(helper.youtubePanel.setFullscreen).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+		expect(helper.dialogue.prompt).toBe("Full screen. Say exit full screen to go back.");
+
+		helper.youtubePanel.scrollSidebar.mockResolvedValueOnce("fullscreen");
+		await helper.handleRecognition({ dictation: "scroll the sidebar down", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toBe("Say exit full screen to see the recommendations.");
+		await helper.handleRecognition({ dictation: "exit full screen", dialogueContinuation: true });
+		expect(helper.youtubePanel.setFullscreen).toHaveBeenLastCalledWith(false, expect.any(AbortSignal));
+		expect(helper.dialogue.prompt).toBe("Exited full screen.");
+
+		await helper.handleRecognition({ dictation: "scroll sidebar", dialogueContinuation: true });
+		expect(helper.youtubePanel.scrollSidebar).toHaveBeenLastCalledWith(1, expect.any(AbortSignal));
+		await helper.handleRecognition({ dictation: "scroll up", dialogueContinuation: true });
+		expect(helper.youtubePanel.scrollSidebar).toHaveBeenLastCalledWith(-1, expect.any(AbortSignal));
+		expect(helper.youtubePanel.results).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.setFullscreen).not.toHaveBeenCalled();
+	});
+
+	it("reports fullscreen failure or a sidebar boundary in dedicated Chromium", async () => {
+		const helper = setupHelper();
+		helper.publicYouTube.screen.mockResolvedValue("youtube-video");
+		helper.publicYouTube.setFullscreen.mockResolvedValueOnce(false);
+		await helper.handleRecognition({ dictation: "full screen" });
+		expect(helper.dialogue.prompt).toBe("I couldn’t change YouTube’s full screen state.");
+		helper.publicYouTube.scrollSidebar.mockResolvedValueOnce("edge");
+		await helper.handleRecognition({ dictation: "scroll the sidebar up", dialogueContinuation: true });
+		expect(helper.dialogue.prompt).toBe("Start of the recommendations.");
 	});
 
 	it("types YouTube in Google, submits the displayed field, and accepts a one-sentence search", async () => {

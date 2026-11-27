@@ -5,7 +5,7 @@ const { homedir } = require("node:os");
 const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { focusDictationFieldScript, readGoogleSearchFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
-const { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const GOOGLE_SEARCH_ORIGINS = new Set(["https://www.google.com", "https://google.com"]);
@@ -311,10 +311,10 @@ class ChromiumSession {
 		return URL.parse(targetInfo?.url ?? "");
 	}
 
-	evaluate (targetId, fn, args, userGesture = false) {
+	evaluate (targetId, fn, args, userGesture = false, awaitPromise = false) {
 		const expression = `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
 		return this.withPageSession(targetId, async (sessionId) => {
-			const { result } = await this.send("Runtime.evaluate", { expression, returnByValue: true, userGesture }, sessionId);
+			const { result } = await this.send("Runtime.evaluate", { expression, returnByValue: true, userGesture, awaitPromise }, sessionId);
 			return result?.value;
 		});
 	}
@@ -537,11 +537,28 @@ class YouTubeBrowser {
 		));
 	}
 
+	async setFullscreen (enabled, signal) {
+		const applied = await this.withCurrent(async (session) => {
+			if (signal?.aborted || youtubeScreen(await session.pageUrl()) !== "youtube-video") return false;
+			if (enabled) await session.send("Target.activateTarget", { targetId: session.targetId });
+			if (signal?.aborted) return false;
+			return session.evaluate(session.targetId, setVideoFullscreen, [enabled], enabled, true);
+		}).catch(() => false);
+		return !signal?.aborted && applied === true;
+	}
+
 	async skipAd (signal) {
 		return await this.withCurrent((session) => waitForYouTubeAdSkip(
 			(videoId, click) => session.evaluate(session.targetId, inspectYouTubeAd, [videoId ?? null, click], click),
 			signal, () => !session.closed
 		)).catch(() => "unavailable") ?? "unavailable";
+	}
+
+	async scrollSidebar (direction, signal) {
+		return await this.withCurrent((session) => {
+			if (signal?.aborted) return "unavailable";
+			return session.evaluate(session.targetId, scrollYouTubeSidebar, [direction]);
+		}).catch(() => "unavailable") ?? "unavailable";
 	}
 
 	play () {

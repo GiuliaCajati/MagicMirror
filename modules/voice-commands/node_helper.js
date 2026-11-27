@@ -40,7 +40,7 @@ const screenHelp = {
 	chatgpt: ["TYPE_TEXT", "CLOSE_BROWSER"],
 	youtube: ["SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
 	"youtube-results": ["PLAY_YOUTUBE_RESULT", "SCROLL_DOWN", "SCROLL_UP", "SEARCH_YOUTUBE", "CLOSE_YOUTUBE", "CLOSE_BROWSER"],
-	"youtube-video": ["WORKOUT_VOLUME_UP", "PAUSE_WORKOUT", "SKIP_YOUTUBE_AD", "BACK_TO_RESULTS", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
+	"youtube-video": ["YOUTUBE_FULLSCREEN", "YOUTUBE_SIDEBAR_DOWN", "SKIP_YOUTUBE_AD", "YOUTUBE_EXIT_FULLSCREEN", "YOUTUBE_SIDEBAR_UP", "BACK_TO_RESULTS", "WORKOUT_VOLUME_UP", "WORKOUT_VOLUME_DOWN", "WORKOUT_VOLUME_SET", "WORKOUT_MUTE", "SPEAKER_VOLUME_UP", "PAUSE_WORKOUT", "RESUME_WORKOUT", "CLOSE_YOUTUBE"]
 };
 
 function correctedText (text) {
@@ -261,6 +261,9 @@ module.exports = NodeHelper.create({
 				return this.searchYouTube(value, signal);
 			case "SEARCH_YOUTUBE": return this.searchYouTube(value, signal);
 			case "SKIP_YOUTUBE_AD": return this.skipYouTubeAd(signal);
+			case "YOUTUBE_FULLSCREEN":
+			case "YOUTUBE_EXIT_FULLSCREEN":
+				return this.setYouTubeFullscreen(action === "YOUTUBE_FULLSCREEN", signal);
 			case "SHOW_YOUTUBE_RESULTS": {
 				const results = await searchYouTube(value, process.env.MM_YOUTUBE_API_KEY, signal);
 				if (signal.aborted) return;
@@ -273,10 +276,20 @@ module.exports = NodeHelper.create({
 				if (await this.youtubeTarget().screen() === "youtube-results") return this.selectYouTube(value, signal);
 				break;
 			case "SCROLL_UP":
-			case "SCROLL_DOWN": {
+			case "SCROLL_DOWN":
+			case "YOUTUBE_SIDEBAR_UP":
+			case "YOUTUBE_SIDEBAR_DOWN": {
 				const target = this.youtubeTarget();
-				const direction = action === "SCROLL_DOWN" ? 1 : -1;
-				if (await target.screen() === "google") {
+				const direction = action.endsWith("_DOWN") ? 1 : -1;
+				const screen = await target.screen();
+				if (signal.aborted) return;
+				if (screen === "youtube-video") return this.scrollYouTubeSidebar(target, direction, signal);
+				if (action.startsWith("YOUTUBE_SIDEBAR")) {
+					return screen === "youtube-results"
+						? this.listenForResult(signal, "Choose a video to see its recommendations.")
+						: this.listenForCommands("Open a YouTube video to see its recommendations.", signal);
+				}
+				if (screen === "google") {
 					const scrolled = await publicBrowser.scrollGoogle(direction, signal);
 					return this.listenForGoogle(scrolled ? "" : "I couldn’t scroll Google.", signal);
 				}
@@ -596,6 +609,25 @@ module.exports = NodeHelper.create({
 			["not-skippable", "YouTube hasn’t offered a Skip button for this ad."]
 		]).get(result);
 		return this.listenForCommands(message ?? "I couldn’t verify that the ad was skipped.", signal);
+	},
+
+	async setYouTubeFullscreen (enabled, signal) {
+		const target = this.youtubeTarget();
+		const screen = await target.screen();
+		if (signal.aborted) return;
+		if (screen === "youtube-results") return this.listenForResult(signal, "Choose a video first.");
+		if (screen !== "youtube-video") return this.listenForCommands("Play a YouTube video first.", signal);
+		const changed = await target.setFullscreen(enabled, signal);
+		const message = enabled ? "Full screen. Say exit full screen to go back." : "Exited full screen.";
+		return this.listenForCommands(changed ? message : "I couldn’t change YouTube’s full screen state.", signal);
+	},
+
+	async scrollYouTubeSidebar (target, direction, signal) {
+		const result = await target.scrollSidebar(direction, signal);
+		if (result === "scrolled") return this.listenForCommands("", signal);
+		if (result === "fullscreen") return this.listenForCommands("Say exit full screen to see the recommendations.", signal);
+		if (result === "edge") return this.listenForCommands(direction > 0 ? "End of the recommendations." : "Start of the recommendations.", signal);
+		return this.listenForCommands("I couldn’t find YouTube’s recommendations.", signal);
 	},
 
 	speakWeather (action, tomorrow, signal) {

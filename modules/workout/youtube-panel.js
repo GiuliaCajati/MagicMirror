@@ -1,6 +1,6 @@
 "use strict";
 
-const { controlVideo, inspectYouTubeAd, searchFieldValue, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 const { youtubePage } = require("./youtube-browser.js");
 const { focusDictationFieldScript } = require("./browser-dictation.js");
 
@@ -33,6 +33,9 @@ class YouTubePanel {
 		});
 		contents.on("render-process-gone", () => {
 			if (this.window === window) this.close();
+		});
+		window.on("resize", () => {
+			if (this.window === window && this.fullscreen) this.applyBounds();
 		});
 		window.once("closed", () => {
 			if (this.window !== window) return;
@@ -75,7 +78,8 @@ class YouTubePanel {
 		if (!bounds) return;
 		const alreadyOpen = this.opened;
 		const view = this.view ?? this.createView();
-		view.setBounds(bounds);
+		this.bottomRect = rect;
+		if (!this.fullscreen) view.setBounds(bounds);
 		if (action === "play" && alreadyOpen) {
 			this.control("play");
 			return;
@@ -94,8 +98,11 @@ class YouTubePanel {
 		if (!this.session) {
 			// A partition without a persist: prefix uses an in-memory browser session.
 			this.session = session.fromPartition("magicmirror-public-youtube");
-			this.session.setPermissionCheckHandler(() => false);
-			this.session.setPermissionRequestHandler((contents, permission, callback) => callback(false));
+			const allowFullscreen = (contents, permission, details) => permission === "fullscreen"
+				&& contents === this.view?.webContents && details?.isMainFrame === true
+				&& youtubeScreen(URL.parse(details.requestingUrl ?? "")) === "youtube-video";
+			this.session.setPermissionCheckHandler((contents, permission, _origin, details) => allowFullscreen(contents, permission, details));
+			this.session.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowFullscreen(contents, permission, details)));
 			this.session.on("will-download", (event) => event.preventDefault());
 		}
 		const view = new WebContentsView({
@@ -118,10 +125,16 @@ class YouTubePanel {
 		contents.on("will-redirect", restrictNavigation);
 		contents.setWindowOpenHandler(() => ({ action: "deny" }));
 		contents.on("before-input-event", (event, input) => {
-			if (input.type === "keyDown" && input.key === "Escape") {
+			if (this.view === view && input.type === "keyDown" && input.key === "Escape" && !input.isAutoRepeat) {
 				event.preventDefault();
-				this.dismiss(view);
+				if (this.fullscreen) this.setFullscreen(false).catch(() => {});
+				else this.dismiss(view);
 			}
+		});
+		contents.on("enter-html-full-screen", () => this.setViewFullscreen(view, true));
+		contents.on("leave-html-full-screen", () => this.setViewFullscreen(view, false));
+		contents.on("did-start-navigation", (event) => {
+			if (event.isMainFrame && !event.isSameDocument) this.setViewFullscreen(view, false);
 		});
 		contents.on("render-process-gone", () => this.dismiss(view));
 		this.view = view;
@@ -137,7 +150,26 @@ class YouTubePanel {
 	resize (rect) {
 		if (!this.view) return;
 		const bounds = this.paneBounds(rect);
+		if (!bounds) return;
+		this.bottomRect = rect;
+		if (!this.fullscreen) this.view.setBounds(bounds);
+	}
+
+	applyBounds () {
+		if (!this.view || !this.available) return;
+		if (this.fullscreen) {
+			const { width, height } = this.window.getContentBounds();
+			this.view.setBounds({ x: 0, y: 0, width, height });
+			return;
+		}
+		const bounds = this.paneBounds(this.bottomRect);
 		if (bounds) this.view.setBounds(bounds);
+	}
+
+	setViewFullscreen (view, enabled) {
+		if (this.view !== view || Boolean(this.fullscreen) === enabled) return;
+		this.fullscreen = enabled;
+		this.applyBounds();
 	}
 
 	control (action, value) {
@@ -182,12 +214,27 @@ class YouTubePanel {
 		);
 	}
 
+	async setFullscreen (enabled, signal) {
+		const view = this.view;
+		if (signal?.aborted || this.screen() !== "youtube-video") return false;
+		if (enabled) view.webContents.focus();
+		const applied = await this.evaluate(view, setVideoFullscreen, [enabled], enabled).catch(() => false);
+		if (this.view !== view || applied !== true) return false;
+		this.setViewFullscreen(view, enabled);
+		return !signal?.aborted;
+	}
+
 	skipAd (signal) {
 		const view = this.view;
 		return waitForYouTubeAdSkip(
 			(videoId, click) => this.evaluate(view, inspectYouTubeAd, [videoId ?? null, click], click),
 			signal, () => Boolean(view && view === this.view)
 		);
+	}
+
+	async scrollSidebar (direction, signal) {
+		if (signal?.aborted) return "unavailable";
+		return await this.evaluate(this.view, scrollYouTubeSidebar, [direction]).catch(() => null) ?? "unavailable";
 	}
 
 	async typeText (text, signal) {
@@ -217,6 +264,8 @@ class YouTubePanel {
 		const view = this.view;
 		if (!view) return;
 		this.view = null;
+		this.fullscreen = false;
+		this.bottomRect = null;
 		if (this.available) this.window.contentView.removeChildView(view);
 		if (!view.webContents.isDestroyed()) view.webContents.close();
 	}
