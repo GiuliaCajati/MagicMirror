@@ -75,12 +75,18 @@ Module.register("workout", {
 		title.className = "workout-overlay-title";
 		title.textContent = label;
 
+		const youtubeButton = document.createElement("button");
+		youtubeButton.className = "workout-overlay-button";
+		youtubeButton.type = "button";
+		youtubeButton.textContent = "Open YouTube";
+		youtubeButton.addEventListener("click", () => this.sendSocketNotification("OPEN_PUBLIC_YOUTUBE"));
+
 		const closeButton = document.createElement("button");
 		closeButton.className = "workout-overlay-button";
 		closeButton.type = "button";
 		closeButton.textContent = "Close";
 		closeButton.addEventListener("click", () => this.closeOverlay());
-		toolbar.append(title, closeButton);
+		toolbar.append(title, youtubeButton, closeButton);
 
 		const player = document.createElement("div");
 		player.className = "workout-overlay-player";

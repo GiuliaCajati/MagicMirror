@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import VoiceServices from "../../../../modules/voice-commands/voice-services";
 
-const { youtubePage } = VoiceServices;
 const helperPath = new URL("../../../../modules/voice-commands/node_helper.js", import.meta.url);
 
 afterEach(() => {
@@ -21,11 +19,16 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const realRequire = createRequire(helperPath);
 	const module = {};
 	const load = new Function("require", "module", "__dirname", "process", readFileSync(helperPath, "utf8"));
-	const imports = { node_helper: { create: (definition) => definition }, ...dependencies };
+	const publicYouTube = { open: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+	const imports = {
+		node_helper: { create: (definition) => definition },
+		"../workout/youtube-browser.js": { publicYouTube },
+		...dependencies
+	};
 	load((name) => imports[name] ?? realRequire(name), module, "/tmp", runtime);
 	const helper = module.exports;
 	helper.sendSocketNotification = vi.fn();
-	helper.openYouTubePage = vi.fn();
+	helper.publicYouTube = publicYouTube;
 	vi.stubEnv("MM_OLLAMA_URL", "http://dylan-pc.local:11434");
 	vi.stubEnv("MM_OLLAMA_MODEL", "test-model");
 	vi.stubEnv("MM_YOUTUBE_API_KEY", "");
@@ -123,19 +126,17 @@ describe("voice command services", () => {
 		]);
 	});
 
-	it("opens the real YouTube home or results URL without an API key", async () => {
+	it("sends public home, search, and close commands to the shared workout browser", async () => {
 		const helper = setupHelper();
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 		const query = "20-minute beginner Pilates & stretching";
 		await helper.handleUtterance({ dictation: "open YouTube" });
 		await helper.handleUtterance({ dictation: `search YouTube for ${query}` });
+		await helper.handleUtterance({ dictation: "close YouTube" });
 		expect(fetchMock).not.toHaveBeenCalled();
-		expect(helper.openYouTubePage.mock.calls).toEqual([[undefined], [query]]);
-		expect(youtubePage().href).toBe("https://www.youtube.com/");
-		expect(youtubePage(query).origin).toBe("https://www.youtube.com");
-		expect(youtubePage(query).pathname).toBe("/results");
-		expect(youtubePage(query).searchParams.get("search_query")).toBe(query);
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[undefined], [query]]);
+		expect(helper.publicYouTube.close).toHaveBeenCalledTimes(1);
 	});
 
 	it("returns up to three real video IDs with titles and opens the browser if search fails", async () => {
@@ -167,8 +168,8 @@ describe("voice command services", () => {
 				{ id: "M7lc1UVf-VE", title: "Another video" }
 			]
 		});
-		expect(helper.openYouTubePage).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
 		await helper.handleUtterance({ dictation: `search YouTube for ${query}` });
-		expect(helper.openYouTubePage).toHaveBeenCalledWith(query);
+		expect(helper.publicYouTube.open).toHaveBeenCalledWith(query);
 	});
 });

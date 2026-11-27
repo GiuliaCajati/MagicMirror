@@ -48,12 +48,6 @@ async function askOllama (request, url, model, signal) {
 	return null;
 }
 
-function youtubePage (query) {
-	const page = new URL(query ? "https://www.youtube.com/results" : "https://www.youtube.com/");
-	if (query) page.searchParams.set("search_query", query);
-	return page;
-}
-
 async function searchYouTube (query, apiKey, signal) {
 	if (!apiKey) return [];
 	const endpoint = new URL("https://www.googleapis.com/youtube/v3/search");
@@ -88,4 +82,4 @@ async function searchYouTube (query, apiKey, signal) {
 	}
 }
 
-module.exports = { askOllama, searchYouTube, youtubePage };
+module.exports = { askOllama, searchYouTube };

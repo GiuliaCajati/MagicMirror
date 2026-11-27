@@ -25,7 +25,8 @@ const fixedPhrases = new Map([
 	["WORKOUT_VOLUME_DOWN", ["volume down", "turn down the volume", "turn the volume down", "put the volume down", "put volume down"]],
 	["REWIND_WORKOUT", ["go back thirty seconds", "go back 30 seconds"]],
 	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds"]],
-	["OPEN_YOUTUBE", ["open youtube", "open you tube"]]
+	["OPEN_YOUTUBE", ["open youtube", "open you tube"]],
+	["CLOSE_YOUTUBE", ["close youtube", "close you tube"]]
 ]);
 const systemPhrases = new Map([
 	["restart", "RESTART_MIRROR"],

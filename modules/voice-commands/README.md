@@ -7,7 +7,7 @@ Run these commands from the MagicMirror checkout as the desktop user who runs th
 ```sh
 git pull --ff-only origin main
 sudo apt update
-sudo apt install python3-venv curl unzip pipewire-bin xdg-utils
+sudo apt install python3-venv curl unzip pipewire-bin
 wpctl status
 bash modules/voice-commands/setup.sh
 ```
@@ -34,13 +34,15 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Volume up / volume down                       | Adjusts the workout player's volume by 10 percentage points. Volume up also unmutes it.    |
 | Go back 30 seconds / skip ahead 30 seconds    | Seeks in the current workout video                                                         |
 | Play my smile                                 | Opens the existing `:)` workout                                                            |
-| Open YouTube                                  | Opens YouTube in the Pi's default browser                                                  |
+| Open YouTube / close YouTube                  | Opens or closes the mirror's public YouTube window in Chromium                             |
 | Search YouTube for 20-minute beginner Pilates | Searches YouTube for the full dictated request                                             |
 | Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
 | Restart / restart the mirror                  | Restarts MagicMirror when launched through Electron or PM2                                 |
 | Reboot                                        | Restarts the entire Pi                                                                     |
 
 Voice playback controls apply to the mirror's embedded YouTube workout player. Videos you open from the YouTube website in the desktop browser use that browser's controls.
+
+The workout panel's **Open YouTube** button uses the same window as the voice command. The Pi must have `chromium` or `chromium-browser` installed. Chromium opens public YouTube in an incognito window with its own data directory at `~/.config/magicmirror-public-youtube`. Keep this window signed out. Use your usual browser for signed-in viewing.
 
 Restart and reboot use the local recognizer. Reboot uses the Linux desktop user's existing permission to restart the Pi. MagicMirror returns after a reboot when its launcher is configured to start automatically.
 

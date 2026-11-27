@@ -170,6 +170,17 @@ describe("calendar panel interactions", () => {
 		expect(document.querySelector(".workout-overlay")).toBeNull();
 	});
 
+	it("opens public YouTube from the workout toolbar and retains the embedded player", () => {
+		const { workout } = setupModules();
+		workout.sendSocketNotification = vi.fn();
+		workout.getDom().querySelector(".workout-button").click();
+		const iframe = workout.overlay.querySelector("iframe");
+		const button = [...workout.overlay.querySelectorAll("button")].find((control) => control.textContent === "Open YouTube");
+		button.click();
+		expect(workout.sendSocketNotification).toHaveBeenCalledWith("OPEN_PUBLIC_YOUTUBE");
+		expect(workout.overlay.querySelector("iframe")).toBe(iframe);
+	});
+
 	it("targets the current YouTube iframe with transport, seek, and volume commands", async () => {
 		const { workout, window, document } = setupModules();
 		const player = {

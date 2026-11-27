@@ -1,0 +1,219 @@
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const { readdirSync } = require("node:fs");
+const { homedir } = require("node:os");
+const { resolve } = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+
+function youtubePage (query) {
+	const page = new URL(query ? "https://www.youtube.com/results" : "https://www.youtube.com/");
+	if (query) page.searchParams.set("search_query", query);
+	return page;
+}
+
+function browserEnvironment (inherited) {
+	const env = { ...inherited };
+	env.XDG_RUNTIME_DIR ||= `/run/user/${process.getuid()}`;
+	if (!env.WAYLAND_DISPLAY && !env.DISPLAY) {
+		try {
+			const sockets = readdirSync(env.XDG_RUNTIME_DIR, { withFileTypes: true });
+			env.WAYLAND_DISPLAY = sockets.find((entry) => entry.isSocket() && /^wayland-\d+$/.test(entry.name))?.name;
+		} catch {
+			// Chromium can report the display error if the desktop session is unavailable.
+		}
+	}
+	return env;
+}
+
+class ChromiumSession {
+	constructor (child) {
+		this.child = child;
+		this.input = child.stdio[3];
+		this.output = child.stdio[4];
+		this.pending = new Map();
+		this.nextId = 0;
+		this.buffer = "";
+		this.exited = new Promise((resolveExit) => {
+			child.once("close", () => {
+				this.disconnect();
+				resolveExit();
+			});
+		});
+		this.input.on("error", () => this.disconnect());
+		this.output.on("error", () => this.disconnect());
+		this.output.on("end", () => this.disconnect());
+		this.output.setEncoding("utf8");
+		this.output.on("data", (chunk) => this.receive(chunk));
+	}
+
+	disconnect () {
+		this.closed = true;
+		for (const { reject, timeout } of this.pending.values()) {
+			clearTimeout(timeout);
+			reject(new Error("Chromium closed its control pipe"));
+		}
+		this.pending.clear();
+	}
+
+	receive (chunk) {
+		// Chromium's private control pipe frames JSON messages with a NUL byte.
+		const frames = (this.buffer + chunk).split("\0");
+		this.buffer = frames.pop();
+		for (const frame of frames) {
+			if (!frame) continue;
+			let reply;
+			try {
+				reply = JSON.parse(frame);
+			} catch {
+				this.disconnect();
+				return;
+			}
+			const { id, result, error } = reply;
+			const request = this.pending.get(id);
+			if (!request) continue;
+			this.pending.delete(id);
+			clearTimeout(request.timeout);
+			if (error) request.reject(new Error(error.message));
+			else request.resolve(result);
+		}
+	}
+
+	send (method, params, sessionId) {
+		if (this.closed) return Promise.reject(new Error("Chromium is closed"));
+		const id = ++this.nextId;
+		return new Promise((resolveReply, reject) => {
+			const timeout = setTimeout(() => {
+				this.pending.delete(id);
+				reject(new Error(`Chromium did not respond to ${method}`));
+			}, 5000);
+			this.pending.set(id, { resolve: resolveReply, reject, timeout });
+			this.input.write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+		});
+	}
+
+	async getPage (url) {
+		let target;
+		// Chromium can accept commands before it has created its first tab.
+		for (let attempt = 0; !target && attempt < 15; attempt++) {
+			const { targetInfos } = await this.send("Target.getTargets");
+			const pages = targetInfos.filter(({ type }) => type === "page");
+			target = pages.find(({ targetId }) => targetId === this.targetId)
+				?? pages.find((page) => page.url === url)
+				?? pages[0];
+			if (!target) await delay(200);
+		}
+		if (!target) throw new Error("Chromium did not open a YouTube tab");
+		this.targetId = target.targetId;
+		return target;
+	}
+
+	async show (url) {
+		const target = await this.getPage(url);
+		const { targetId } = target;
+		await this.send("Target.activateTarget", { targetId });
+		if (target.url === url) return;
+		const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
+		try {
+			const { errorText } = await this.send("Page.navigate", { url }, sessionId);
+			if (errorText) throw new Error(errorText);
+		} finally {
+			if (!this.closed) await this.send("Target.detachFromTarget", { sessionId });
+		}
+	}
+
+	async close () {
+		// Browser.close lets Chromium write clean exit state. Bound the wait so the
+		// mirror can still shut down if Chromium is unresponsive.
+		this.send("Browser.close").catch(() => {});
+		const exited = await Promise.race([this.exited.then(() => true), delay(1200, false, { ref: false })]);
+		if (!exited) {
+			this.child.kill("SIGTERM");
+			await Promise.race([this.exited, delay(600, null, { ref: false })]);
+		}
+	}
+}
+
+class YouTubeBrowser {
+	constructor ({ launch = spawn, home = homedir(), env = process.env } = {}) {
+		this.launch = launch;
+		this.home = home;
+		this.env = env;
+		this.navigation = Promise.resolve();
+	}
+
+	async start (url) {
+		const env = browserEnvironment(this.env);
+		const args = [
+			`--user-data-dir=${resolve(this.home, ".config", "magicmirror-public-youtube")}`,
+			"--password-store=basic",
+			"--no-first-run",
+			"--no-default-browser-check",
+			"--hide-crash-restore-bubble",
+			"--incognito",
+			"--remote-debugging-pipe"
+		];
+		if (env.WAYLAND_DISPLAY) args.push("--ozone-platform=wayland");
+		args.push(url);
+
+		const run = async (executable) => {
+			const child = this.launch(executable, args, { env, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+			const session = new ChromiumSession(child);
+			await once(child, "spawn");
+			return session;
+		};
+		try {
+			return await run("chromium");
+		} catch (error) {
+			if (error.code !== "ENOENT") throw error;
+			return run("chromium-browser");
+		}
+	}
+
+	async open (query) {
+		const url = youtubePage(query).href;
+		if (this.closing) await this.closing;
+		if (!this.current) {
+			const launching = this.start(url);
+			this.current = launching;
+			const navigation = launching.then((session) => {
+				if (this.current === launching) return session.getPage(url);
+			});
+			this.navigation = navigation.catch(() => {});
+			try {
+				await navigation;
+			} catch (error) {
+				if (this.current === launching) {
+					await this.close();
+					throw error;
+				}
+			}
+			return;
+		}
+
+		const launching = this.current;
+		const session = await launching;
+		if (launching !== this.current) return;
+		if (session.closed) {
+			await this.close();
+			return this.open(query);
+		}
+		const navigation = this.navigation.then(() => {
+			if (launching === this.current) return session.show(url);
+		});
+		this.navigation = navigation.catch(() => {});
+		return navigation;
+	}
+
+	close () {
+		if (this.closing) return this.closing;
+		if (!this.current) return Promise.resolve();
+		const launching = this.current;
+		this.current = null;
+		this.closing = launching.then((session) => session.close(), () => {}).finally(() => {
+			this.closing = null;
+		});
+		return this.closing;
+	}
+}
+
+module.exports = { publicYouTube: new YouTubeBrowser(), YouTubeBrowser };

@@ -5,7 +5,8 @@ const { createInterface } = require("node:readline");
 const Log = require("logger");
 const NodeHelper = require("node_helper");
 const { commandGrammar, interpretUtterance, wakePhrases } = require("./command-matcher.js");
-const { askOllama, searchYouTube, youtubePage } = require("./voice-services.js");
+const { askOllama, searchYouTube } = require("./voice-services.js");
+const { publicYouTube } = require("../workout/youtube-browser.js");
 
 const dataDir = join(__dirname, ".voice-data");
 const python = join(dataDir, ".venv", "bin", "python");
@@ -69,6 +70,11 @@ module.exports = NodeHelper.create({
 		const command = localCommand ?? await askOllama(request, MM_OLLAMA_URL, MM_OLLAMA_MODEL, signal);
 		if (!command || signal.aborted) return;
 
+		if (command === "CLOSE_YOUTUBE") {
+			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
+			await publicYouTube.close();
+			return;
+		}
 		if (command === "OPEN_YOUTUBE" || command.action === "SEARCH_YOUTUBE") {
 			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
 			const query = command.value;
@@ -76,11 +82,13 @@ module.exports = NodeHelper.create({
 				const results = await searchYouTube(query, MM_YOUTUBE_API_KEY, signal);
 				if (signal.aborted) return;
 				if (results.length > 0) {
+					await publicYouTube.close();
+					if (signal.aborted) return;
 					this.sendSocketNotification("VOICE_COMMAND", { action: "YOUTUBE_RESULTS", value: results });
 					return;
 				}
 			}
-			this.openYouTubePage(query);
+			await publicYouTube.open(query);
 			return;
 		}
 		this.sendSocketNotification("VOICE_COMMAND", command);
@@ -113,15 +121,6 @@ module.exports = NodeHelper.create({
 		});
 	},
 
-	openYouTubePage (query) {
-		const opener = spawn("xdg-open", [youtubePage(query).href], { detached: true, stdio: "ignore" });
-		opener.once("error", () => Log.warn("Could not open YouTube. Check that xdg-open is installed."));
-		opener.once("exit", (code) => {
-			if (code !== 0) Log.warn("Could not open YouTube. Check the desktop session and default browser.");
-		});
-		opener.unref();
-	},
-
 	setListening (listening) {
 		if (this.listening === listening) return;
 		this.listening = listening;
@@ -138,10 +137,12 @@ module.exports = NodeHelper.create({
 		this.stopping = true;
 		this.pendingCommand?.abort();
 		clearTimeout(this.retryTimer);
-		if (!this.recognizer) return;
-		return new Promise((resolve) => {
+		const browserClosed = publicYouTube.close();
+		if (!this.recognizer) return browserClosed;
+		const recognizerStopped = new Promise((resolve) => {
 			this.recognizer.once("close", resolve);
 			this.recognizer.kill();
 		});
+		return Promise.all([browserClosed, recognizerStopped]);
 	}
 });

@@ -1,0 +1,132 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { PassThrough } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import WorkoutBrowser from "../../../../modules/workout/youtube-browser";
+
+const { YouTubeBrowser } = WorkoutBrowser;
+const home = "/home/Mirror User";
+const homePage = "https://www.youtube.com/";
+const resultsPage = "https://www.youtube.com/results?search_query=Pilates+%26+mobility+%232";
+const query = "Pilates & mobility #2";
+const env = { XDG_RUNTIME_DIR: "/run/user/1000", WAYLAND_DISPLAY: "wayland-1" };
+
+/**
+ * Simulate a Chromium process and its two private DevTools streams.
+ * @param {string} url Initial browser URL.
+ * @param {Array<object>} requests Captured DevTools commands.
+ * @returns {EventEmitter} The simulated child.
+ */
+function makeChromium (url, requests) {
+	const child = new EventEmitter();
+	const input = new PassThrough();
+	const output = new PassThrough();
+	child.stdio = [null, null, null, input, output];
+	child.kill = vi.fn();
+	const youtubeTab = { targetId: "youtube-tab", type: "page", url };
+	const otherTab = { targetId: "other-tab", type: "page", url: "about:blank" };
+	let listed = false;
+	input.on("data", (chunk) => {
+		const request = JSON.parse(String(chunk).slice(0, -1));
+		requests.push(request);
+		let result = {};
+		if (request.method === "Target.getTargets") {
+			result = { targetInfos: listed ? [otherTab, youtubeTab] : [youtubeTab] };
+			listed = true;
+		}
+		if (request.method === "Target.attachToTarget") result = { sessionId: "youtube-session" };
+		if (request.method === "Page.navigate") youtubeTab.url = request.params.url;
+		const reply = `${JSON.stringify({ id: request.id, result })}\0`;
+		output.write(reply.slice(0, 4));
+		output.write(reply.slice(4));
+		if (request.method === "Browser.close") child.emit("close", 0);
+	});
+	queueMicrotask(() => child.emit("spawn"));
+	return child;
+}
+
+describe("public YouTube Chromium launcher", () => {
+	it.each([
+		[undefined, homePage],
+		[query, resultsPage]
+	])("passes the dedicated profile, prompt switches and one literal URL for %j", async (spokenQuery, url) => {
+		const launch = vi.fn(() => makeChromium(url, []));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.open(spokenQuery);
+		expect(launch).toHaveBeenCalledExactlyOnceWith("chromium", [
+			"--user-data-dir=/home/Mirror User/.config/magicmirror-public-youtube",
+			"--password-store=basic",
+			"--no-first-run",
+			"--no-default-browser-check",
+			"--hide-crash-restore-bubble",
+			"--incognito",
+			"--remote-debugging-pipe",
+			"--ozone-platform=wayland",
+			url
+		], {
+			env,
+			stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"]
+		});
+		await browser.close();
+	});
+
+	it("reuses the initial tab through concurrent launches, then closes Chromium cleanly", async () => {
+		const requests = [];
+		const child = makeChromium(homePage, requests);
+		const launch = vi.fn().mockReturnValue(child);
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await Promise.all([browser.open(), browser.open(query)]);
+		await browser.open(query);
+		expect(launch).toHaveBeenCalledTimes(1);
+		const activated = requests.filter(({ method }) => method === "Target.activateTarget");
+		expect(activated.map(({ params }) => params.targetId)).toEqual(["youtube-tab", "youtube-tab"]);
+		const navigations = requests.filter(({ method }) => method === "Page.navigate");
+		expect(navigations).toEqual([expect.objectContaining({ params: { url: resultsPage }, sessionId: "youtube-session" })]);
+		await Promise.all([browser.close(), browser.close()]);
+		expect(requests.filter(({ method }) => method === "Browser.close")).toHaveLength(1);
+		expect(child.kill).not.toHaveBeenCalled();
+	});
+
+	it("falls back to chromium-browser if the chromium executable is absent", async () => {
+		const missing = new EventEmitter();
+		missing.stdio = [null, null, null, new PassThrough(), new PassThrough()];
+		const error = Object.assign(new Error("missing"), { code: "ENOENT" });
+		const launch = vi.fn().mockReturnValueOnce(missing).mockImplementation(() => makeChromium(homePage, []));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		const opened = browser.open();
+		missing.emit("error", error);
+		missing.emit("close", -2);
+		await opened;
+		expect(launch.mock.calls.map(([name]) => name)).toEqual(["chromium", "chromium-browser"]);
+		expect(launch.mock.calls[0][1]).toEqual(launch.mock.calls[1][1]);
+		await browser.close();
+	});
+
+	it("reopens the public window after the user closes Chromium", async () => {
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), []));
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.open();
+		launch.mock.results[0].value.emit("close", 0);
+		await browser.open(query);
+		expect(launch).toHaveBeenCalledTimes(2);
+		expect(launch.mock.calls[1][1].at(-1)).toBe(resultsPage);
+		await browser.close();
+	});
+
+	it("sends the workout button request to the shared public YouTube browser", async () => {
+		const helperPath = new URL("../../../../modules/workout/node_helper.js", import.meta.url);
+		const module = {};
+		const publicYouTube = { open: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+		const imports = {
+			node_helper: { create: (definition) => definition },
+			logger: { warn: vi.fn() },
+			"./youtube-browser.js": { publicYouTube }
+		};
+		const load = new Function("require", "module", "process", readFileSync(helperPath, "utf8"));
+		load((name) => imports[name], module, { platform: "linux" });
+		module.exports.socketNotificationReceived("OPEN_PUBLIC_YOUTUBE", { url: "https://example.org/" });
+		expect(publicYouTube.open).toHaveBeenCalledExactlyOnceWith();
+		await module.exports.stop();
+		expect(publicYouTube.close).toHaveBeenCalledTimes(1);
+	});
+});

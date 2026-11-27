@@ -4,15 +4,19 @@ set -eu
 module_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 data_dir="$module_dir/.voice-data"
 
-for tool in python3 curl unzip xdg-open; do
+for tool in python3 curl unzip; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
-		echo "Missing $tool. Install python3-venv, curl, unzip, and xdg-utils on the Pi." >&2
+		echo "Missing $tool. Install python3-venv, curl, and unzip on the Pi." >&2
 		exit 1
 	fi
 done
 if ! command -v parec >/dev/null 2>&1 && ! command -v pw-record >/dev/null 2>&1; then
 	echo "Install pipewire-bin or pulseaudio-utils on the Pi to record audio." >&2
 	exit 1
+fi
+
+if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+	echo "Install Chromium to open public YouTube from the mirror." >&2
 fi
 
 mkdir -p "$data_dir"
