@@ -4,7 +4,7 @@ const { join } = require("node:path");
 const { createInterface } = require("node:readline");
 const Log = require("logger");
 const NodeHelper = require("node_helper");
-const { matchCommand } = require("./command-matcher.js");
+const { commandGrammar, matchCommand } = require("./command-matcher.js");
 
 const dataDir = join(__dirname, ".voice-data");
 const python = join(dataDir, ".venv", "bin", "python");
@@ -25,7 +25,7 @@ module.exports = NodeHelper.create({
 	},
 
 	startRecognizer () {
-		const recognizer = spawn(python, [join(__dirname, "recognize.py"), model], {
+		const recognizer = spawn(python, [join(__dirname, "recognize.py"), model, JSON.stringify(commandGrammar)], {
 			stdio: ["ignore", "pipe", "pipe"]
 		});
 		this.recognizer = recognizer;

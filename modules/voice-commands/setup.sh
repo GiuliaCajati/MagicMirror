@@ -5,12 +5,16 @@ module_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 data_dir="$module_dir/.voice-data"
 model_name=vosk-model-small-en-us-0.15
 
-for tool in python3 curl unzip parec; do
+for tool in python3 curl unzip; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
-		echo "Missing $tool. Install python3-venv, curl, unzip, and pulseaudio-utils on the Pi." >&2
+		echo "Missing $tool. Install python3-venv, curl, and unzip on the Pi." >&2
 		exit 1
 	fi
 done
+if ! command -v parec >/dev/null 2>&1 && ! command -v pw-record >/dev/null 2>&1; then
+	echo "Install pipewire-bin or pulseaudio-utils on the Pi to record audio." >&2
+	exit 1
+fi
 
 mkdir -p "$data_dir"
 python3 -m venv "$data_dir/.venv"

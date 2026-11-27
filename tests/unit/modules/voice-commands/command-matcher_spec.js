@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import VoiceCommands from "../../../../modules/voice-commands/command-matcher";
 
-const { matchCommand } = VoiceCommands;
+const { commandGrammar, matchCommand } = VoiceCommands;
 
 describe("mirror voice commands", () => {
 	it.each([
@@ -24,6 +24,8 @@ describe("mirror voice commands", () => {
 		"",
 		"workout",
 		"don't start my workout",
+		"[unk] open calendar",
+		"open calendar [unk]",
 		"I should open the calendar",
 		"open the calendar tomorrow",
 		"open calculator",
@@ -37,6 +39,11 @@ describe("mirror voice commands", () => {
 	it("accepts an uncertain target but rejects an uncertain action", () => {
 		const words = [{ word: "start", conf: 0.9 }, { word: "workot", conf: 0.4 }];
 		expect(matchCommand("hey mirror start my workot", words)).toBe("START_WORKOUT");
-		expect(matchCommand("start work out", [{ word: "start", conf: 0.51 }])).toBeNull();
+		expect(matchCommand("start work out", [{ word: "start", conf: 0.69 }])).toBeNull();
+	});
+
+	it("includes every action and lets the recognizer report unrelated speech", () => {
+		const phrases = ["open calendar", "close calendar", "start my workout", "close the workout", "[unk]"];
+		expect(commandGrammar).toEqual(expect.arrayContaining(phrases));
 	});
 });

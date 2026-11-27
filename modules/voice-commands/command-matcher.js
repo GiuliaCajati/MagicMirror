@@ -1,4 +1,4 @@
-const MIN_ACTION_CONFIDENCE = 0.65;
+const MIN_ACTION_CONFIDENCE = 0.8;
 
 const actions = {
 	calendar: {
@@ -10,6 +10,21 @@ const actions = {
 		STOP_WORKOUT: ["stop", "close", "end", "exit"]
 	}
 };
+
+const spokenTargets = {
+	calendar: ["calendar", "colander"],
+	workout: ["workout", "work out", "workouts"]
+};
+
+const commandGrammar = ["[unk]", "hey mirror", "please", "show me", "start me"];
+for (const [target, targetActions] of Object.entries(actions)) {
+	const verbs = Object.values(targetActions).flat();
+	for (const verb of verbs) {
+		for (const name of spokenTargets[target]) {
+			commandGrammar.push(`${verb} ${name}`, `${verb} my ${name}`, `${verb} the ${name}`);
+		}
+	}
+}
 
 function isWithinOneEdit (word, target) {
 	if (word === target) return true;
@@ -43,4 +58,4 @@ function matchCommand (transcript, words = []) {
 	return Object.entries(actions[target]).find(([, verbs]) => verbs.includes(verb))?.[0] ?? null;
 }
 
-module.exports = { matchCommand };
+module.exports = { commandGrammar, matchCommand };
