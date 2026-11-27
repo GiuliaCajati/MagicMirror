@@ -20,9 +20,10 @@ const env = { XDG_RUNTIME_DIR: "/run/user/1000", WAYLAND_DISPLAY: "wayland-1" };
  * @param {string} url Initial browser URL.
  * @param {Array<object>} requests Captured DevTools commands.
  * @param {(expression: string) => boolean} evaluate Evaluate a request in the simulated tab.
+ * @param {boolean} exitOnClose Emit exit when the browser gets a close request.
  * @returns {EventEmitter} The simulated child.
  */
-function makeChromium (url, requests, evaluate = () => false) {
+function makeChromium (url, requests, evaluate = () => false, exitOnClose = true) {
 	const child = new EventEmitter();
 	const input = new PassThrough();
 	const output = new PassThrough();
@@ -46,7 +47,7 @@ function makeChromium (url, requests, evaluate = () => false) {
 		const reply = `${JSON.stringify({ id: request.id, result })}\0`;
 		output.write(reply.slice(0, 4));
 		output.write(reply.slice(4));
-		if (request.method === "Browser.close") child.emit("close", 0);
+		if (exitOnClose && request.method === "Browser.close") child.emit("close", 0);
 	});
 	queueMicrotask(() => child.emit("spawn"));
 	return child;
@@ -272,6 +273,25 @@ describe("public mirror Chromium launcher", () => {
 		await browser.open(query);
 		expect(launch).toHaveBeenCalledTimes(2);
 		expect(launch.mock.calls[1][1].at(-1)).toBe(resultsPage);
+		await browser.close();
+	});
+
+	it("cancels an open queued before a second close and allows a later reopen", async () => {
+		const child = makeChromium(homePage, [], undefined, false);
+		const launch = vi.fn((_name, args) => makeChromium(args.at(-1), [])).mockReturnValueOnce(child);
+		const browser = new YouTubeBrowser({ launch, home, env });
+		await browser.open();
+		const closing = browser.close();
+		const queuedOpen = browser.openGoogle();
+		expect(browser.close()).toBe(closing);
+		await Promise.resolve();
+		child.emit("close", 0);
+		await Promise.all([closing, queuedOpen]);
+		expect(launch).toHaveBeenCalledTimes(1);
+
+		await browser.openChatGPT();
+		expect(launch).toHaveBeenCalledTimes(2);
+		expect(launch.mock.calls[1][1].at(-1)).toBe(chatGPTPage);
 		await browser.close();
 	});
 

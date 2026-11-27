@@ -193,6 +193,27 @@ describe("voice command services", () => {
 		});
 	});
 
+	it("closes all mirror panels and the managed browser locally on a wake-addressed request", async () => {
+		const helper = setupHelper();
+		helper.youtubePanel.available = true;
+		helper.youtubePanel.opened = true;
+		const fetchMock = vi.fn().mockRejectedValue(new Error("Connection refused"));
+		vi.stubGlobal("fetch", fetchMock);
+		const text = "hey magic close all open windows";
+
+		await helper.handleUtterance({ text });
+		expect(helper.sendSocketNotification).not.toHaveBeenCalled();
+		expect(helper.publicYouTube.close).not.toHaveBeenCalled();
+		await helper.handleUtterance({ text, dictation: "close all open windows" });
+
+		expect(helper.sendSocketNotification.mock.calls).toEqual([
+			["VOICE_COMMAND", "STOP_WORKOUT"],
+			["VOICE_COMMAND", "CLOSE_CALENDAR"]
+		]);
+		expect(helper.publicYouTube.close).toHaveBeenCalledExactlyOnceWith();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("restores the microphone and keeps the answer visible if local speech fails", async () => {
 		const helper = setupHelper();
 		const recognizer = attachRecognizer(helper);

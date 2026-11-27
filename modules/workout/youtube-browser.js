@@ -264,6 +264,7 @@ class YouTubeBrowser {
 		this.home = home;
 		this.env = env;
 		this.navigation = Promise.resolve();
+		this.closeGeneration = 0;
 	}
 
 	async start (url) {
@@ -308,7 +309,9 @@ class YouTubeBrowser {
 	}
 
 	async openPage (url) {
+		const closeGeneration = this.closeGeneration;
 		if (this.closing) await this.closing;
+		if (closeGeneration !== this.closeGeneration) return;
 		if (!this.current) {
 			const launching = this.start(url);
 			this.current = launching;
@@ -331,7 +334,7 @@ class YouTubeBrowser {
 		const session = await launching;
 		if (launching !== this.current) return;
 		if (session.closed) {
-			await this.close();
+			this.close();
 			return this.openPage(url);
 		}
 		return this.navigate(launching, session, () => session.show(url));
@@ -401,6 +404,7 @@ class YouTubeBrowser {
 	}
 
 	close () {
+		this.closeGeneration++;
 		if (this.closing) return this.closing;
 		if (!this.current) return Promise.resolve();
 		const launching = this.current;

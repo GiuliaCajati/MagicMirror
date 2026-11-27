@@ -124,6 +124,10 @@ module.exports = NodeHelper.create({
 
 		const action = typeof command === "string" ? command : command.action;
 		switch (action) {
+			case "CLOSE_ALL_WINDOWS":
+				this.sendSocketNotification("VOICE_COMMAND", "STOP_WORKOUT");
+				this.sendSocketNotification("VOICE_COMMAND", "CLOSE_CALENDAR");
+				return publicBrowser.close();
 			case "CLOSE_BROWSER":
 			case "CLOSE_YOUTUBE":
 				this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");

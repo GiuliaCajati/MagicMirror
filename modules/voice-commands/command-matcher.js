@@ -34,6 +34,7 @@ const fixedPhrases = new Map([
 	["ADVANCE_WORKOUT", ["skip ahead thirty seconds", "skip ahead 30 seconds", "fast forward thirty seconds", "fast forward 30 seconds"]],
 	["PLAY_MEDIA", ["play", "press play", "play something"]],
 	["CLOSE_YOUTUBE", ["close youtube", "close you tube"]],
+	["CLOSE_ALL_WINDOWS", ["close all open windows", "close all the open windows", "close all windows", "close all the windows", "close all browser windows", "close everything"]],
 	["CLOSE_BROWSER", ["close browser", "close the browser", "back to mirror", "back to the mirror", "show the mirror"]]
 ]);
 for (const [action, targets] of browserTargets) {

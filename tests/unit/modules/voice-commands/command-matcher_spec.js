@@ -38,6 +38,9 @@ describe("mirror voice commands", () => {
 		["Hey Magic, open chat G.P.T.", "OPEN_CHATGPT"],
 		["Hey Magic, press play", "PLAY_MEDIA"],
 		["Hey Magic, back to the mirror", "CLOSE_BROWSER"],
+		["Hey Magic, close all open windows", "CLOSE_ALL_WINDOWS"],
+		["Hey Mirror, could you close all the windows?", "CLOSE_ALL_WINDOWS"],
+		["Hey Magic, close everything", "CLOSE_ALL_WINDOWS"],
 		["Hey Magic, louder", "WORKOUT_VOLUME_UP"],
 		["Hey Magic, rewind thirty seconds", "REWIND_WORKOUT"]
 	])("maps %j to %s", (phrase, command) => {
@@ -48,6 +51,7 @@ describe("mirror voice commands", () => {
 		"",
 		"workout",
 		"don't start my workout",
+		"Hey Magic, don't close all the windows",
 		"[unk] open calendar",
 		"open calendar [unk]",
 		"I should open the calendar",
@@ -77,6 +81,7 @@ describe("mirror voice commands", () => {
 			"hey magic search for [unk]",
 			"hey magic search google for [unk]",
 			"hey magic open chat g p t",
+			"hey magic close all open windows",
 			"hey magic play [unk]",
 			"hey magic phone a friend",
 			"hey magic pause my workout",
@@ -125,6 +130,7 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text: "hey magic pause my workout", dictation: "pause my work out" }).command).toBe("PAUSE_WORKOUT");
 		expect(interpretUtterance({ text: "open calendar" }).command).toBe("OPEN_CALENDAR");
 		expect(interpretUtterance({ text: "pause my workout" }).command).toBeNull();
+		expect(interpretUtterance({ text: "close all open windows" }).command).toBeNull();
 		expect(interpretUtterance({ text: "hey magic", dictation: "" }).command).toBeNull();
 	});
 

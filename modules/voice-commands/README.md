@@ -48,6 +48,7 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Play beginner Pilates on YouTube                     | Shows YouTube results for the requested title in the bottom section                        |
 | Search for beginner Pilates                          | Searches Google when Google is active and YouTube otherwise                                |
 | Back to the mirror                                   | Closes public YouTube and the mirror's browser                                             |
+| Close all open windows / close everything            | Closes the mirror's browser, YouTube, workout, and calendar panels                         |
 | Search YouTube for 20-minute beginner Pilates        | Shows YouTube results for the full dictated request in the bottom section                  |
 | Show YouTube results for beginner Pilates            | Shows numbered titles on the mirror when a YouTube API key is configured                   |
 | Play the first one / play number two                 | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
