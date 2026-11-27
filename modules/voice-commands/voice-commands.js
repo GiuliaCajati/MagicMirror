@@ -26,7 +26,12 @@ Module.register("voice-commands", {
 			listening: "Listening…",
 			search: "Say your search",
 			command: "Say a command",
-			heard: "Heard"
+			heard: "Heard",
+			"assistant-listening": "Listening…",
+			"assistant-thinking": "Thinking…",
+			"assistant-error": "Phone a friend",
+			"assistant-reply": "Assistant answer",
+			"assistant-silent": "Assistant answer · audio unavailable"
 		};
 		const label = labels[state];
 		if (!label) {
@@ -44,11 +49,12 @@ Module.register("voice-commands", {
 			document.body.appendChild(this.feedback);
 		}
 		window.clearTimeout(this.feedbackTimer);
-		this.feedback.setAttribute("aria-live", state === "listening" ? "off" : "polite");
+		this.feedback.setAttribute("aria-live", state.endsWith("listening") ? "off" : "polite");
 		this.feedbackLabel.textContent = label;
 		this.feedbackText.textContent = text;
 		this.feedback.hidden = false;
-		this.feedbackTimer = window.setTimeout(() => this.clearFeedback(), state === "heard" ? 5000 : 7500);
+		const duration = state === "heard" ? 5000 : state.startsWith("assistant-") ? 25_000 : 7500;
+		this.feedbackTimer = window.setTimeout(() => this.clearFeedback(), duration);
 	},
 
 	clearFeedback () {

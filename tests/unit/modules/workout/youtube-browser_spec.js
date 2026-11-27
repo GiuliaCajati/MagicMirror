@@ -62,6 +62,7 @@ describe("public YouTube Chromium launcher", () => {
 			"--no-first-run",
 			"--no-default-browser-check",
 			"--hide-crash-restore-bubble",
+			"--disable-background-mode",
 			"--incognito",
 			"--remote-debugging-pipe",
 			"--ozone-platform=wayland",
@@ -85,6 +86,7 @@ describe("public YouTube Chromium launcher", () => {
 		expect(activated.map(({ params }) => params.targetId)).toEqual(["youtube-tab", "youtube-tab"]);
 		const navigations = requests.filter(({ method }) => method === "Page.navigate");
 		expect(navigations).toEqual([expect.objectContaining({ params: { url: resultsPage }, sessionId: "youtube-session" })]);
+		expect(requests.map(({ method }) => method)).not.toContain("Runtime.evaluate");
 		await Promise.all([browser.close(), browser.close()]);
 		expect(requests.filter(({ method }) => method === "Browser.close")).toHaveLength(1);
 		expect(child.kill).not.toHaveBeenCalled();

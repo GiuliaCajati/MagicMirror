@@ -31,7 +31,12 @@ function showYouTubeVoiceStatus (state) {
 		listening: "Listening…",
 		search: "Say your search",
 		command: "Say a command",
-		heard: "Heard"
+		heard: "Heard",
+		"assistant-listening": "Listening…",
+		"assistant-thinking": "Thinking…",
+		"assistant-error": "See the mirror",
+		"assistant-reply": "Assistant answer on the mirror",
+		"assistant-silent": "Assistant answer on the mirror"
 	};
 	let badge = document.getElementById("magicmirror-voice-status");
 	if (badge) clearTimeout(badge.hideTimer);
@@ -61,7 +66,8 @@ function showYouTubeVoiceStatus (state) {
 		document.body.appendChild(badge);
 	}
 	badge.textContent = label;
-	badge.hideTimer = setTimeout(() => badge.remove(), state === "heard" ? 5000 : 7500);
+	const duration = state === "heard" ? 5000 : state.startsWith("assistant-") ? 25_000 : 7500;
+	badge.hideTimer = setTimeout(() => badge.remove(), duration);
 }
 
 function browserEnvironment (inherited) {
@@ -160,13 +166,13 @@ class ChromiumSession {
 		return target;
 	}
 
-	async show (url) {
+	async show (url, useSearchForm) {
 		const target = await this.getPage(url);
 		const { targetId } = target;
 		await this.send("Target.activateTarget", { targetId });
 		if (target.url === url) return;
 		await this.withPageSession(targetId, async (sessionId) => {
-			const query = new URL(url).searchParams.get("search_query");
+			const query = useSearchForm && new URL(url).searchParams.get("search_query");
 			if (query && await this.submitSearch(query, sessionId).catch(() => false)) return;
 			const { errorText } = await this.send("Page.navigate", { url }, sessionId);
 			if (errorText) throw new Error(errorText);
@@ -218,6 +224,7 @@ class YouTubeBrowser {
 			"--no-first-run",
 			"--no-default-browser-check",
 			"--hide-crash-restore-bubble",
+			"--disable-background-mode",
 			"--incognito",
 			"--remote-debugging-pipe"
 		];
@@ -273,7 +280,7 @@ class YouTubeBrowser {
 		const launching = this.current;
 		if (!launching) return;
 		const session = await launching;
-		return this.navigate(launching, session, youtubePage(query).href);
+		return this.navigate(launching, session, youtubePage(query).href, true);
 	}
 
 	async showVoiceStatus (state) {
@@ -291,9 +298,9 @@ class YouTubeBrowser {
 		});
 	}
 
-	navigate (launching, session, url) {
+	navigate (launching, session, url, useSearchForm = false) {
 		const navigation = this.navigation.then(() => {
-			if (launching === this.current && !session.closed) return session.show(url);
+			if (launching === this.current && !session.closed) return session.show(url, useSearchForm);
 		});
 		this.navigation = navigation.catch(() => {});
 		return navigation;

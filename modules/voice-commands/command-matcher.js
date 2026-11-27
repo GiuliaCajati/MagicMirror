@@ -28,7 +28,8 @@ const fixedPhrases = new Map([
 	["OPEN_YOUTUBE", ["open youtube", "open you tube"]],
 	["CLOSE_YOUTUBE", ["close youtube", "close you tube"]]
 ]);
-const systemPhrases = new Map([
+const localOnlyPhrases = new Map([
+	["phone a friend", "PHONE_A_FRIEND"],
 	["restart", "RESTART_MIRROR"],
 	["restart the mirror", "RESTART_MIRROR"],
 	["restart magic mirror", "RESTART_MIRROR"],
@@ -43,8 +44,9 @@ const resultPhrases = [
 	["play the second one", "play number two", "play number 2"],
 	["play the third one", "play number three", "play number 3"]
 ];
-const openEndedPrefixes = ["search youtube for", "search you tube for", "search for", "play my"];
+const openEndedPrefixes = ["search youtube for", "search you tube for", "search for", "show youtube results for", "show you tube results for", "play my"];
 const searchPrefix = /^search(?:\s+(you\s*tube))?\s+for(?=\s|$)/i;
+const youtubeResultsPrefix = /^show\s+you\s*tube\s+results\s+for(?=\s|$)/i;
 const savedPrefix = /^play\s+my(?=\s|$)/i;
 const commandGrammar = ["[unk]", "please", "show me", "start me"];
 for (const [target, targetActions] of Object.entries(actions)) {
@@ -58,7 +60,7 @@ for (const [target, targetActions] of Object.entries(actions)) {
 const spokenCommands = [
 	...commandGrammar.slice(1),
 	...Array.from(fixedPhrases.values()).flat(),
-	...systemPhrases.keys(),
+	...localOnlyPhrases.keys(),
 	...resultPhrases.flat(),
 	"search", "search for",
 	...openEndedPrefixes.map((prefix) => `${prefix} [unk]`)
@@ -89,6 +91,8 @@ function spokenRequest (transcript) {
 function matchOpenEndedPrefix (request) {
 	const search = request.match(searchPrefix);
 	if (search) return { prefix: search[0], action: search[1] ? "SEARCH_YOUTUBE" : "SEARCH_OPEN_YOUTUBE" };
+	const results = request.match(youtubeResultsPrefix);
+	if (results) return { prefix: results[0], action: "SHOW_YOUTUBE_RESULTS" };
 	const saved = request.match(savedPrefix);
 	return saved ? { prefix: saved[0], action: "PLAY_SAVED_WORKOUT" } : null;
 }
@@ -154,8 +158,13 @@ function interpretUtterance ({ text, result, dictation, dictationWords, searchCo
 		return { command: value ? { action: "SEARCH_OPEN_YOUTUBE", value } : null };
 	}
 	const request = spokenRequest(dictation);
-	const systemCommand = systemPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));
-	if (systemCommand) return { command: systemCommand };
+	const localCommand = localOnlyPhrases.get(request.toLowerCase().replace(/\bmagicmirror\b/g, "magic mirror").replace(/[.!?]+$/, ""));
+	if (localCommand) return { command: localCommand };
+	// The closed grammar can recover the assistant wake command without sending it to Ollama.
+	if (/^(?:phone|found) (?:a )?friend$/i.test(request) && text && spokenRequest(text) === "phone a friend"
+		&& result?.find(({ word }) => word === "phone")?.conf >= MIN_ACTION_CONFIDENCE) {
+		return { command: "PHONE_A_FRIEND" };
+	}
 
 	// An explicit wake lets the constrained decoder accept a less certain command.
 	const constrained = text ? matchCommand(text, result, 0.65) : null;

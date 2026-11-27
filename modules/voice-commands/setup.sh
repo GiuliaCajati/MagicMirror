@@ -18,6 +18,9 @@ fi
 if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
 	echo "Install Chromium to open public YouTube from the mirror." >&2
 fi
+if ! command -v espeak-ng >/dev/null 2>&1; then
+	echo "Install espeak-ng for spoken assistant replies." >&2
+fi
 
 mkdir -p "$data_dir"
 python3 -m venv "$data_dir/.venv"

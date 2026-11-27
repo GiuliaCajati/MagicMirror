@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,22 +26,145 @@ function setupHelper (runtime = process, dependencies = {}) {
 		search: vi.fn().mockResolvedValue(undefined),
 		showVoiceStatus: vi.fn().mockResolvedValue(undefined)
 	};
+	const readAssistantSettings = vi.fn().mockReturnValue(null);
+	const speakReply = vi.fn().mockResolvedValue(undefined);
 	const imports = {
 		node_helper: { create: (definition) => definition },
 		"../workout/youtube-browser.js": { publicYouTube },
+		"./assistant-settings.js": { readAssistantSettings },
+		"./assistant-service.js": { ...realRequire("./assistant-service.js"), speakReply },
 		...dependencies
 	};
 	load((name) => imports[name] ?? realRequire(name), module, "/tmp", runtime);
 	const helper = module.exports;
 	helper.sendSocketNotification = vi.fn();
 	helper.publicYouTube = publicYouTube;
+	helper.readAssistantSettings = readAssistantSettings;
+	helper.speakReply = speakReply;
 	vi.stubEnv("MM_OLLAMA_URL", "http://dylan-pc.local:11434");
 	vi.stubEnv("MM_OLLAMA_MODEL", "test-model");
 	vi.stubEnv("MM_YOUTUBE_API_KEY", "");
 	return helper;
 }
 
+/**
+ * Attach a recognizer that acknowledges question and resume modes.
+ * @param {object} helper Voice helper.
+ * @returns {EventEmitter} The simulated recognizer.
+ */
+function attachRecognizer (helper) {
+	const recognizer = new EventEmitter();
+	recognizer.stdin = {
+		writable: true,
+		write: vi.fn((mode) => {
+			if (mode !== "M") queueMicrotask(() => helper.handleRecognition({ mode }));
+		})
+	};
+	helper.recognizer = recognizer;
+	return recognizer;
+}
+
 describe("voice command services", () => {
+	it("captures one question, calls local Ollama chat, and mutes the recognizer before speech", async () => {
+		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
+		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
+		const answer = "A short walk is a good place to start.";
+		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ message: { content: answer } }) });
+		vi.stubGlobal("fetch", fetchMock);
+
+		await helper.handleRecognition({ dictation: "phone a friend" });
+		expect(recognizer.stdin.write).toHaveBeenCalledExactlyOnceWith("Q");
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "assistant-listening", text: "" });
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		const question = "what is a good exercise to start with when I have been sitting all day";
+		const reply = helper.handleRecognition({ assistantQuestion: question });
+		await vi.waitFor(() => expect(recognizer.stdin.write).toHaveBeenLastCalledWith("M"));
+		expect(helper.speakReply).not.toHaveBeenCalled();
+		await helper.handleRecognition({ mode: "M" });
+		await reply;
+
+		const [url, options] = fetchMock.mock.calls[0];
+		expect(url.href).toBe("http://dylan-pc.local:11434/api/chat");
+		expect(options.method).toBe("POST");
+		const payload = JSON.parse(options.body);
+		expect(payload).toMatchObject({ model: "gemma:latest", stream: false });
+		expect(payload.messages.map(({ role }) => role)).toEqual(["system", "user"]);
+		expect(payload.messages[1]).toEqual({ role: "user", content: question });
+		expect(helper.speakReply).toHaveBeenCalledExactlyOnceWith(answer, expect.any(AbortSignal));
+		expect(recognizer.stdin.write.mock.calls).toEqual([["Q"], ["M"], ["R"]]);
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", { state: "assistant-reply", text: answer });
+		expect(helper.assistantTurn).toBeNull();
+	});
+
+	it("shows a short offline message then handles local commands and browser searches", async () => {
+		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
+		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
+		vi.stubEnv("MM_YOUTUBE_API_KEY", "test-key");
+		const fetchMock = vi.fn().mockRejectedValue(new TypeError("Connection refused"));
+		vi.stubGlobal("fetch", fetchMock);
+		await helper.handleRecognition({ dictation: "phone a friend" });
+		await helper.handleRecognition({ assistantQuestion: "what is my next exercise" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "assistant-error",
+			text: "Ollama didn’t respond. Is Dylan’s PC awake?"
+		});
+		expect(recognizer.stdin.write).toHaveBeenCalledExactlyOnceWith("Q");
+		expect(helper.speakReply).not.toHaveBeenCalled();
+		expect(helper.assistantTurn).toBeNull();
+
+		await helper.handleRecognition({ text: "open calendar" });
+		await helper.handleRecognition({ text: "start workout" });
+		await helper.handleRecognition({ dictation: "pause my workout" });
+		await helper.handleRecognition({ dictation: "open YouTube" });
+		await helper.handleRecognition({ dictation: "search YouTube for beginner Pilates & stretching" });
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "OPEN_CALENDAR");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "START_WORKOUT");
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "PAUSE_WORKOUT");
+		expect(helper.publicYouTube.open.mock.calls).toEqual([[undefined], ["beginner Pilates & stretching"]]);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps Ollama off when disabled even if the legacy environment is set", async () => {
+		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
+		helper.readAssistantSettings.mockReturnValue({ enabled: false });
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		await helper.handleUtterance({ dictation: "put my exercise video on hold" });
+		await helper.handleUtterance({ dictation: "phone a friend" });
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "assistant-error",
+			text: "Ollama is off. Run assistant setup to enable it."
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(recognizer.stdin.write).not.toHaveBeenCalled();
+	});
+
+	it("restores the microphone and keeps the answer visible if local speech fails", async () => {
+		const helper = setupHelper();
+		const recognizer = attachRecognizer(helper);
+		helper.readAssistantSettings.mockReturnValue({ enabled: true, url: "http://dylan-pc.local:11434", model: "gemma:latest" });
+		helper.speakReply.mockRejectedValueOnce(new Error("No audio output"));
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+			ok: true,
+			json: () => Promise.resolve({ message: { content: "Try a gentle stretch." } })
+		}));
+		await helper.handleRecognition({ dictation: "phone a friend" });
+		const reply = helper.handleRecognition({ assistantQuestion: "what exercise should I try" });
+		await vi.waitFor(() => expect(recognizer.stdin.write).toHaveBeenLastCalledWith("M"));
+		await helper.handleRecognition({ mode: "M" });
+		await reply;
+		expect(recognizer.stdin.write.mock.calls).toEqual([["Q"], ["M"], ["R"]]);
+		expect(helper.sendSocketNotification).toHaveBeenLastCalledWith("VOICE_FEEDBACK", {
+			state: "assistant-silent",
+			text: "Try a gentle stretch."
+		});
+		expect(helper.assistantTurn).toBeNull();
+	});
+
 	it("publishes wake-addressed feedback locally and sends only the indicator to YouTube", async () => {
 		const helper = setupHelper();
 		await helper.handleRecognition({ text: "talking in the background" });
@@ -194,7 +318,7 @@ describe("voice command services", () => {
 			.mockRejectedValueOnce(new TypeError("Failed to connect"));
 		vi.stubGlobal("fetch", fetchMock);
 		const query = "beginner Pilates";
-		await helper.handleUtterance({ dictation: `search YouTube for ${query}` });
+		await helper.handleUtterance({ dictation: `show YouTube results for ${query}` });
 		const [url] = fetchMock.mock.calls[0];
 		expect(url.origin).toBe("https://www.googleapis.com");
 		expect(url.pathname).toBe("/youtube/v3/search");
@@ -210,7 +334,7 @@ describe("voice command services", () => {
 			]
 		});
 		expect(helper.publicYouTube.open).not.toHaveBeenCalled();
-		await helper.handleUtterance({ dictation: `search YouTube for ${query}` });
+		await helper.handleUtterance({ dictation: `show YouTube results for ${query}` });
 		expect(helper.publicYouTube.open).toHaveBeenCalledWith(query);
 	});
 });

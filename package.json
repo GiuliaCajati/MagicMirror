@@ -48,6 +48,7 @@
 	],
 	"sideEffects": true,
 	"scripts": {
+		"assistant:setup": "node modules/voice-commands/assistant-setup.js",
 		"config:check": "node js/check_config.js",
 		"install-mm": "npm install --no-audit --no-fund --no-update-notifier --only=prod --omit=dev",
 		"install-mm:dev": "npm install --no-audit --no-fund --no-update-notifier && npx playwright install chromium",

@@ -1,5 +1,6 @@
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -13,6 +14,7 @@ BYTES_PER_SECOND = SAMPLE_RATE * 2
 CHUNK_BYTES = 3200  # 100 ms of 16-bit mono audio.
 PREVIEW_INTERVAL = BYTES_PER_SECOND * 3 // 10
 FOLLOWUP_SECONDS = 7
+ASSISTANT_SECONDS = 20
 YOUTUBE_SEARCH_PROMPTS = {"search", "search for"}
 
 
@@ -43,11 +45,15 @@ class CommandRecognizer:
         self.total_bytes = 0
         self.followup_until = 0
         self.search_followup = False
+        self.assistant_until = 0
         self.next_preview = 0
         self.last_preview = None
 
     def accept(self, chunk):
         self.total_bytes += len(chunk)
+        if self.assistant_until and self.total_bytes > self.assistant_until:
+            self.set_mode("R")
+            return {"assistantTimedOut": True}
         self.commands.AcceptWaveform(chunk)
         # Use the open decoder's endpoint for both results. The command grammar
         # can otherwise see a pause in the middle of words outside its vocabulary.
@@ -57,6 +63,12 @@ class CommandRecognizer:
         self.last_preview = None
         result = json.loads(self.commands.Result())
         free = json.loads(self.dictation.Result())
+        if self.assistant_until:
+            question = free.get("text", "").strip()
+            if question:
+                self.assistant_until = 0
+                return {"assistantQuestion": question}
+            return None
         free_words = free.get("result", [])
         command_words = result.get("result", [])
         # The grammar can report a short onset noise before the wake phrase.
@@ -111,7 +123,10 @@ class CommandRecognizer:
             return None
         self.next_preview = self.total_bytes + PREVIEW_INTERVAL
         words = json.loads(self.dictation.PartialResult()).get("partial", "").split()
-        if " ".join(words[:2]) in self.wake_phrases:
+        if self.assistant_until:
+            if not words:
+                return None
+        elif " ".join(words[:2]) in self.wake_phrases:
             words = words[2:]
         elif self.total_bytes > self.followup_until:
             command = json.loads(self.commands.PartialResult()).get("partial", "").split()
@@ -127,6 +142,14 @@ class CommandRecognizer:
             return None
         self.last_preview = text
         return {"preview": text}
+
+    def set_mode(self, mode):
+        self.commands.Reset()
+        self.dictation.Reset()
+        self.followup_until = 0
+        self.search_followup = False
+        self.last_preview = None
+        self.assistant_until = self.total_bytes + ASSISTANT_SECONDS * BYTES_PER_SECOND if mode == "Q" else 0
 
     def has_wake(self, words):
         return (
@@ -151,14 +174,29 @@ def main(model_path, dictation_path, grammar, wake_phrases):
         return 1
 
     try:
-        audio = recorder.stdout.read(CHUNK_BYTES)
-        if audio:
-            print(json.dumps({"listening": True}), flush=True)
-        while audio:
+        mode = "R"
+        started = False
+        while audio := recorder.stdout.read(CHUNK_BYTES):
+            if not started:
+                print(json.dumps({"listening": True}), flush=True)
+                started = True
+            # Q captures one question, M discards mic frames, R restores normal commands.
+            if select.select([sys.stdin], [], [], 0)[0]:
+                controls = os.read(sys.stdin.fileno(), 4096)
+                if not controls:
+                    return 0
+                for control in controls:
+                    mode = chr(control)
+                    recognizer.set_mode(mode)
+                    print(json.dumps({"mode": mode}), flush=True)
+                continue
+            if mode == "M":
+                continue
             result = recognizer.accept(audio)
-            if result and ("preview" in result or result.get("text") or "dictation" in result):
+            if result and (result.get("text") or any(key in result for key in (
+                "preview", "dictation", "assistantQuestion", "assistantTimedOut"
+            ))):
                 print(json.dumps(result), flush=True)
-            audio = recorder.stdout.read(CHUNK_BYTES)
     finally:
         recorder.stdout.close()
         recorder.terminate()

@@ -36,8 +36,10 @@ Say **Hey Magic** followed by the command in the same breath. You can also say *
 | Play my smile                                 | Opens the existing `:)` workout                                                            |
 | Open YouTube / close YouTube                  | Opens or closes the mirror's public YouTube window in Chromium                             |
 | Search for beginner Pilates                   | Searches in the mirror's open YouTube tab                                                  |
-| Search YouTube for 20-minute beginner Pilates | Searches YouTube for the full dictated request                                             |
+| Search YouTube for 20-minute beginner Pilates | Opens the browser results for the full dictated request                                    |
+| Show YouTube results for beginner Pilates     | Shows numbered titles on the mirror when a YouTube API key is configured                   |
 | Play the first one / play number two          | Plays the corresponding result shown on the mirror when YouTube Data API search is enabled |
+| Phone a friend                                | Listens for one question and then reads and displays a short Ollama answer                 |
 | Restart / restart the mirror                  | Restarts MagicMirror when launched through Electron or PM2                                 |
 | Reboot                                        | Restarts the entire Pi                                                                     |
 
@@ -55,7 +57,24 @@ The existing `url` and `smileUrl` settings supply the default and smile workouts
 
 ## Optional YouTube and Ollama settings
 
-Opening YouTube, searching in the Pi's browser, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below. The mirror uses the key to look up public titles. YouTube applies its usual sign-in requirements to individual videos. If the API call fails or returns no playable results, the mirror opens the browser results page.
+### Phone a friend
+
+On the Pi, from the MagicMirror checkout, install local speech playback and run the setup prompt as the desktop user.
+
+```sh
+sudo apt install espeak-ng
+node --run assistant:setup
+```
+
+Enter Dylan's PC hostname or LAN IP. A bare address uses port `11434`. A full URL can specify another port. The Pi checks `/api/tags`, lists the downloaded local models, and saves your selection in `~/.config/magicmirror/assistant.json`. If setup cannot reach Ollama, check that the PC is awake, Ollama is listening on the LAN interface, and Windows Firewall allows the Pi to connect. [Ollama’s Windows and network setup](https://docs.ollama.com/faq#how-do-i-configure-ollama-server)
+
+Say **“Hey Magic, phone a friend”**, wait for **Listening…**, and ask one question in your normal voice. The Pi sends the question text to Dylan’s Ollama and displays the short answer while eSpeak NG speaks it through the Pi's audio output. The microphone listener discards input while speaking and resumes automatically. If the PC is asleep or Ollama times out, the mirror shows a short message and returns to normal commands.
+
+Turn the provider off at any time with `node --run assistant:setup -- --disable`. Run setup again to enable it. This also disables the older optional flexible-command fallback.
+
+### Optional numbered YouTube results
+
+Opening YouTube, searching in the Pi's browser, and playing public embeddable workout videos require no API key. For a numbered list of up to three titles on the mirror, enable [YouTube Data API v3](https://developers.google.com/youtube/data/guides/authentication) in a Google Cloud project and create an API key under **APIs & Services → Credentials**. Set `MM_YOUTUBE_API_KEY` in the file below and say **“Hey Magic, show YouTube results for beginner Pilates.”** If the API call fails or returns no playable results, the mirror opens the browser results page.
 
 Keep optional settings outside the checkout. Create a private environment file as the mirror user.
 
@@ -83,6 +102,6 @@ npm start
 
 If MagicMirror starts automatically, source the file in its existing launch script before it starts MagicMirror. Restart through that launcher after changing the file.
 
-For Ollama, use Dylan's reachable LAN address and the name shown by `ollama list` on his PC. Try “Hey Magic, put my exercise video on hold” while a workout plays. Only wake-addressed requests that the local matcher cannot handle go to Ollama. The Pi sends the transcript and a list of supported intents, with no audio, calendar data, or request history. Common commands keep working when the PC is asleep.
+The legacy `MM_OLLAMA_URL` and `MM_OLLAMA_MODEL` settings are optional for flexible phrasing such as “Hey Magic, put my exercise video on hold.” The fallback handles wake-addressed requests outside the local command list. It sends the transcript and supported intents to Ollama. “Phone a friend” uses the model chosen by the setup prompt. Calendar, workout, and browser YouTube commands remain local and work when the PC is asleep.
 
 After setup, try pausing twice, resuming, and seeking in both directions with the mirror focused. Then try the sample YouTube search and test the local playback commands with Dylan's PC asleep.

@@ -66,6 +66,7 @@ describe("mirror voice commands", () => {
 			"[unk]",
 			"hey magic search you tube for [unk]",
 			"hey magic search for [unk]",
+			"hey magic phone a friend",
 			"hey magic pause my workout",
 			"hey magic start video",
 			"hey magic volume down",
@@ -78,6 +79,7 @@ describe("mirror voice commands", () => {
 		["Hey Magic, search YouTube for 20-minute beginner Pilates", "SEARCH_YOUTUBE", "20-minute beginner Pilates"],
 		["search you tube for twenty minute beginner pilates with no equipment", "SEARCH_YOUTUBE", "twenty minute beginner pilates with no equipment"],
 		["Hey Magic, search for Pilates & mobility #2", "SEARCH_OPEN_YOUTUBE", "Pilates & mobility #2"],
+		["Hey Magic, show YouTube results for beginner Pilates", "SHOW_YOUTUBE_RESULTS", "beginner Pilates"],
 		["play my morning Pilates", "PLAY_SAVED_WORKOUT", "morning Pilates"],
 		["play the first one", "PLAY_YOUTUBE_RESULT", 1],
 		["play number two", "PLAY_YOUTUBE_RESULT", 2]
@@ -129,5 +131,14 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ dictation, searchContinuation: true }).command)
 			.toEqual({ action: "SEARCH_OPEN_YOUTUBE", value: dictation });
 		expect(interpretUtterance({ text: dictation }).command).toBeNull();
+	});
+
+	it("arms Phone a Friend as a local wake-addressed command", () => {
+		expect(interpretUtterance({ dictation: "Phone a friend" }).command).toBe("PHONE_A_FRIEND");
+		expect(interpretUtterance({ text: "phone a friend" }).command).toBeNull();
+		const text = "hey magic phone a friend";
+		const result = [{ word: "phone", conf: 0.98 }];
+		expect(interpretUtterance({ text, result, dictation: "phone friend" }).command).toBe("PHONE_A_FRIEND");
+		expect(interpretUtterance({ text, result, dictation: "do not phone a friend" }).command).toBeNull();
 	});
 });

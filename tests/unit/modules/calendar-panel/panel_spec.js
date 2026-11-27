@@ -199,6 +199,10 @@ describe("calendar panel interactions", () => {
 		timeout.mock.calls.at(-1)[0]();
 		expect(feedback.hidden).toBe(true);
 		expect(feedback.textContent).toBe("Heard");
+
+		voice.socketNotificationReceived("VOICE_FEEDBACK", { state: "assistant-reply", text: "Try a short walk." });
+		expect(feedback.textContent).toBe("Assistant answerTry a short walk.");
+		expect(feedback.hidden).toBe(false);
 	});
 
 	it("targets the current YouTube iframe with transport, seek, and volume commands", async () => {

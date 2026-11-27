@@ -1,11 +1,15 @@
 const { execFile, spawn } = require("node:child_process");
+const { once } = require("node:events");
 const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { createInterface } = require("node:readline");
+const { setTimeout: delay } = require("node:timers/promises");
 const Log = require("logger");
 const NodeHelper = require("node_helper");
 const { commandGrammar, interpretUtterance, wakePhrases } = require("./command-matcher.js");
 const { askOllama, searchYouTube } = require("./voice-services.js");
+const { readAssistantSettings } = require("./assistant-settings.js");
+const { askAssistant, speakReply } = require("./assistant-service.js");
 const { publicYouTube } = require("../workout/youtube-browser.js");
 
 const dataDir = join(__dirname, ".voice-data");
@@ -14,6 +18,7 @@ const model = join(dataDir, "model");
 const dictation = join(dataDir, "dictation-model");
 const RECORDER_FAILURE = 75;
 const RETRY_DELAY = 10_000;
+const AUDIO_DRAIN_MS = 350;
 
 module.exports = NodeHelper.create({
 	start () {
@@ -32,9 +37,10 @@ module.exports = NodeHelper.create({
 		if (dictationPath === model) Log.info("Run voice-commands/setup.sh to install the larger YouTube dictation model.");
 		const recognizerArgs = [join(__dirname, "recognize.py"), model, dictationPath, JSON.stringify(commandGrammar), JSON.stringify(wakePhrases)];
 		const recognizer = spawn(python, recognizerArgs, {
-			stdio: ["ignore", "pipe", "pipe"]
+			stdio: ["pipe", "pipe", "pipe"]
 		});
 		this.recognizer = recognizer;
+		recognizer.stdin.on("error", () => {});
 		const output = createInterface({ input: recognizer.stdout, crlfDelay: Infinity });
 		output.on("line", (line) => {
 			if (this.stopping) return;
@@ -46,20 +52,38 @@ module.exports = NodeHelper.create({
 		recognizer.on("close", (code) => {
 			this.recognizer = null;
 			this.pendingCommand?.abort();
+			this.cancelAssistant();
 			this.setListening(false);
-			if (!this.stopping && code === RECORDER_FAILURE) {
+			if (!this.stopping && (code === RECORDER_FAILURE || this.restartRecognizer)) {
+				this.restartRecognizer = false;
 				this.retryTimer = setTimeout(() => this.startRecognizer(), RETRY_DELAY);
 			}
 		});
 	},
 
 	async handleRecognition (utterance) {
+		if (utterance.mode) {
+			this.recognizer?.emit(`voice-mode:${utterance.mode}`);
+			return;
+		}
+		if (utterance.assistantTimedOut) {
+			if (this.assistantTurn?.phase === "listening") {
+				this.cancelAssistant();
+				this.showFeedback("assistant-error", "I didn’t hear a question. Say “phone a friend” to try again.");
+			}
+			return;
+		}
+		if (utterance.assistantQuestion) {
+			await this.answerAssistant(utterance.assistantQuestion);
+			return;
+		}
 		if (utterance.listening) {
 			this.setListening(true);
 			return;
 		}
 		if (typeof utterance.preview === "string") {
-			this.showFeedback("listening", utterance.preview);
+			const state = this.assistantTurn?.phase === "listening" ? "assistant-listening" : "listening";
+			this.showFeedback(state, utterance.preview);
 			return;
 		}
 		if (utterance.awaiting === "search") this.showFeedback("search");
@@ -71,7 +95,7 @@ module.exports = NodeHelper.create({
 
 	showFeedback (state, text = "") {
 		this.sendSocketNotification("VOICE_FEEDBACK", { state, text });
-		if (state !== "listening" || this.feedbackState !== state) {
+		if (!state.endsWith("listening") || this.feedbackState !== state) {
 			publicYouTube.showVoiceStatus(state).catch(() => {});
 		}
 		this.feedbackState = state;
@@ -80,9 +104,14 @@ module.exports = NodeHelper.create({
 	async handleUtterance (utterance) {
 		const { command: localCommand, request } = interpretUtterance(utterance);
 		const { MM_OLLAMA_URL, MM_OLLAMA_MODEL, MM_YOUTUBE_API_KEY } = process.env;
-		if (!localCommand && !(request && MM_OLLAMA_URL && MM_OLLAMA_MODEL)) return;
+		const fallback = !localCommand && request && MM_OLLAMA_URL && MM_OLLAMA_MODEL && readAssistantSettings()?.enabled !== false;
+		if (!localCommand && !fallback) return;
 
 		this.pendingCommand?.abort();
+		if (localCommand === "PHONE_A_FRIEND") {
+			await this.beginAssistant();
+			return;
+		}
 		if (localCommand === "RESTART_MIRROR" || localCommand === "REBOOT_PI") {
 			this.runSystemCommand(localCommand);
 			return;
@@ -101,10 +130,10 @@ module.exports = NodeHelper.create({
 			await publicYouTube.search(command.value);
 			return;
 		}
-		if (command === "OPEN_YOUTUBE" || command.action === "SEARCH_YOUTUBE") {
+		if (command === "OPEN_YOUTUBE" || command.action === "SEARCH_YOUTUBE" || command.action === "SHOW_YOUTUBE_RESULTS") {
 			this.sendSocketNotification("VOICE_COMMAND", "CLOSE_YOUTUBE_RESULTS");
 			const query = command.value;
-			if (query && MM_YOUTUBE_API_KEY) {
+			if (command.action === "SHOW_YOUTUBE_RESULTS" && MM_YOUTUBE_API_KEY) {
 				const results = await searchYouTube(query, MM_YOUTUBE_API_KEY, signal);
 				if (signal.aborted) return;
 				if (results.length > 0) {
@@ -118,6 +147,93 @@ module.exports = NodeHelper.create({
 			return;
 		}
 		this.sendSocketNotification("VOICE_COMMAND", command);
+	},
+
+	async beginAssistant () {
+		if (this.assistantTurn) return;
+		if (!readAssistantSettings()?.enabled) {
+			this.showFeedback("assistant-error", "Ollama is off. Run assistant setup to enable it.");
+			return;
+		}
+		const turn = { phase: "listening", controller: new AbortController() };
+		this.assistantTurn = turn;
+		try {
+			await this.setRecognizerMode("Q");
+			if (this.assistantTurn === turn && turn.phase === "listening") this.showFeedback("assistant-listening");
+		} catch {
+			if (this.assistantTurn !== turn) return;
+			this.cancelAssistant();
+			this.showFeedback("assistant-error", "The microphone couldn’t start listening for a question.");
+			await this.resumeRecognizer(this.recognizer);
+		}
+	},
+
+	async answerAssistant (question) {
+		const turn = this.assistantTurn;
+		if (turn?.phase !== "listening") return;
+		const settings = readAssistantSettings();
+		if (!settings?.enabled) {
+			this.cancelAssistant();
+			this.showFeedback("assistant-error", "Ollama is off.");
+			return;
+		}
+		const { signal } = turn.controller;
+		turn.phase = "answering";
+		this.showFeedback("assistant-thinking", question);
+		try {
+			const answer = await askAssistant(question, settings, signal);
+			if (signal.aborted) return;
+			if (!answer) {
+				this.showFeedback("assistant-error", "Ollama didn’t respond. Is Dylan’s PC awake?");
+				return;
+			}
+
+			try {
+				await this.playAssistantReply(answer, signal);
+			} catch {
+				if (!signal.aborted) this.showFeedback("assistant-silent", answer);
+			}
+		} finally {
+			if (this.assistantTurn === turn) this.assistantTurn = null;
+		}
+	},
+
+	cancelAssistant () {
+		this.assistantTurn?.controller.abort();
+		this.assistantTurn = null;
+	},
+
+	async playAssistantReply (answer, signal) {
+		const recognizer = this.recognizer;
+		try {
+			await this.setRecognizerMode("M", recognizer);
+			if (signal.aborted) return;
+			this.showFeedback("assistant-reply", answer);
+			await speakReply(answer, signal);
+		} finally {
+			// Keep discarding mic frames while any queued speaker audio drains.
+			await delay(AUDIO_DRAIN_MS);
+			await this.resumeRecognizer(recognizer);
+		}
+	},
+
+	async resumeRecognizer (recognizer) {
+		if (this.stopping || !recognizer || this.recognizer !== recognizer) return;
+		try {
+			await this.setRecognizerMode("R", recognizer);
+		} catch (error) {
+			Log.warn(`Voice commands could not resume the microphone: ${error.message}`);
+			if (this.recognizer !== recognizer || this.stopping) return;
+			this.restartRecognizer = true;
+			recognizer.kill();
+		}
+	},
+
+	async setRecognizerMode (mode, recognizer = this.recognizer) {
+		if (!recognizer?.stdin.writable) throw new Error("The microphone listener is not running");
+		const acknowledged = once(recognizer, `voice-mode:${mode}`, { signal: AbortSignal.timeout(2000) });
+		recognizer.stdin.write(mode);
+		await acknowledged;
 	},
 
 	runSystemCommand (command) {
@@ -165,6 +281,7 @@ module.exports = NodeHelper.create({
 	stop () {
 		this.stopping = true;
 		this.pendingCommand?.abort();
+		this.cancelAssistant();
 		clearTimeout(this.retryTimer);
 		const browserClosed = publicYouTube.close();
 		if (!this.recognizer) return browserClosed;
