@@ -1,12 +1,13 @@
 "use strict";
 
-const { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, isYouTubeVideoPlaying, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 const { youtubePage } = require("./youtube-browser.js");
 const { focusDictationFieldScript } = require("./browser-dictation.js");
 
 const YOUTUBE_ORIGIN = youtubePage().origin;
 const NAVIGATION_ORIGINS = new Set([YOUTUBE_ORIGIN, "https://consent.youtube.com", "https://consent.google.com"]);
 const VIDEO_CONTROLS = new Set(["play", "pause", "rewind", "advance", "volume-up", "volume-down", "volume-set", "mute", "unmute"]);
+const DISPLAY_INPUT = new Set(["mouseDown", "mouseWheel", "touchStart", "gestureScrollUpdate"]);
 
 class YouTubePanel {
 	attach (window, electron, mirrorUrl, onError) {
@@ -125,11 +126,19 @@ class YouTubePanel {
 		contents.on("will-redirect", restrictNavigation);
 		contents.setWindowOpenHandler(() => ({ action: "deny" }));
 		contents.on("before-input-event", (event, input) => {
-			if (this.view === view && input.type === "keyDown" && input.key === "Escape" && !input.isAutoRepeat) {
+			if (this.view !== view || input.type !== "keyDown" || input.isAutoRepeat) return;
+			this.reportDisplayActivity();
+			if (input.key === "Escape") {
 				event.preventDefault();
 				if (this.fullscreen) this.setFullscreen(false).catch(() => {});
 				else this.dismiss(view);
 			}
+		});
+		contents.on("input-event", (_event, input) => {
+			if (this.view === view && DISPLAY_INPUT.has(input.type)) this.reportDisplayActivity();
+		});
+		contents.on("before-mouse-event", (_event, input) => {
+			if (this.view === view && input.type === "mouseMove" && Math.hypot(input.movementX, input.movementY) >= 6) this.reportDisplayActivity();
 		});
 		contents.on("enter-html-full-screen", () => this.setViewFullscreen(view, true));
 		contents.on("leave-html-full-screen", () => this.setViewFullscreen(view, false));
@@ -145,6 +154,14 @@ class YouTubePanel {
 		contents.on("did-finish-load", labelResults);
 		contents.on("did-navigate-in-page", labelResults);
 		return view;
+	}
+
+	reportDisplayActivity () {
+		if (!this.onDisplayActivity) return;
+		const now = performance.now();
+		if (now - (this.lastDisplayActivity ?? -Infinity) < 500) return;
+		this.lastDisplayActivity = now;
+		this.onDisplayActivity();
 	}
 
 	resize (rect) {
@@ -189,6 +206,12 @@ class YouTubePanel {
 			|| URL.parse(contents.getURL())?.origin !== YOUTUBE_ORIGIN) return null;
 		const script = `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
 		return contents.executeJavaScript(script, userGesture);
+	}
+
+	async isPlaying () {
+		const view = this.view;
+		const playing = await this.evaluate(view, isYouTubeVideoPlaying, []).catch(() => false);
+		return view === this.view && playing === true;
 	}
 
 	async submitSearchField () {

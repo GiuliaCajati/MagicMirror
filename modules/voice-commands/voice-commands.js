@@ -1,4 +1,49 @@
 Module.register("voice-commands", {
+	start () {
+		this.displayInhibitors = new Map();
+		for (const type of ["keydown", "pointerdown", "pointermove", "wheel"]) {
+			window.addEventListener(type, (event) => this.reportDisplayActivity(event), { capture: true, passive: true });
+		}
+		for (const type of ["playing", "pause", "ended", "waiting", "emptied", "error"]) {
+			document.addEventListener(type, (event) => {
+				if (event.target.localName === "video") this.checkDisplayVideo();
+			}, true);
+		}
+		new MutationObserver(() => {
+			if (this.nativeVideoPlaying) this.checkDisplayVideo();
+		}).observe(document.documentElement, { childList: true, subtree: true });
+		window.addEventListener("pagehide", () => {
+			this.setDisplayInhibitor("workout", false);
+			this.setDisplayInhibitor("mirror-video", false);
+		});
+	},
+
+	reportDisplayActivity (event) {
+		if (!event.isTrusted || event.repeat) return;
+		if (event.type === "pointermove") {
+			const point = { x: event.clientX, y: event.clientY };
+			const previous = this.displayPointer;
+			this.displayPointer ??= point;
+			if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) < 6) return;
+			this.displayPointer = point;
+		}
+		const now = performance.now();
+		if (now - (this.lastDisplayActivity ?? -Infinity) < 500) return;
+		this.lastDisplayActivity = now;
+		this.sendSocketNotification("DISPLAY_ACTIVITY");
+	},
+
+	setDisplayInhibitor (name, active) {
+		if (this.displayInhibitors.get(name) === active) return;
+		this.displayInhibitors.set(name, active);
+		this.sendSocketNotification("DISPLAY_INHIBITOR", { name, active });
+	},
+
+	checkDisplayVideo () {
+		this.nativeVideoPlaying = [...document.querySelectorAll("video")].some((video) => !video.paused && !video.ended && video.readyState >= 2);
+		this.setDisplayInhibitor("mirror-video", this.nativeVideoPlaying || this.workoutVideoPlaying === true);
+	},
+
 	getStyles () {
 		return ["voice-commands.css"];
 	},
@@ -6,10 +51,16 @@ Module.register("voice-commands", {
 	notificationReceived (notification, payload, sender) {
 		if (notification === "DOM_OBJECTS_CREATED") {
 			this.sendSocketNotification("GET_VOICE_STATUS");
+			this.setDisplayInhibitor("workout", this.displayInhibitors.get("workout") ?? false);
+			this.checkDisplayVideo();
 		} else if (notification === "CALENDAR_EVENTS" && sender?.name === "calendar") {
 			this.sendSocketNotification("VOICE_CALENDAR_DATA", payload);
 		} else if (notification === "WORKOUT_VOLUME_REPORT" && sender?.name === "workout") {
 			this.sendSocketNotification(notification, payload);
+		} else if (notification === "WORKOUT_DISPLAY_STATE" && sender?.name === "workout") {
+			this.workoutVideoPlaying = payload?.playing === true;
+			this.setDisplayInhibitor("workout", payload?.workout === true);
+			this.checkDisplayVideo();
 		} else if (notification === "WEATHER_UPDATED" && sender?.name === "weather") {
 			const { type, tempUnits, updateInterval } = sender.config;
 			this.sendSocketNotification("VOICE_WEATHER_DATA", {

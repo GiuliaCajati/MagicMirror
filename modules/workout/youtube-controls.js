@@ -70,6 +70,17 @@ function controlVideo (action, expectedId, value) {
 	};
 }
 
+function isYouTubeVideoPlaying () {
+	if (location.origin !== "https://www.youtube.com") return false;
+	const selector = /^\/shorts\/[^/]+/.test(location.pathname)
+		? "ytd-reel-video-renderer[is-active] video.html5-main-video"
+		: location.pathname === "/watch"
+			? "#movie_player video.html5-main-video"
+			: "ytd-miniplayer[active] video.html5-main-video, #movie_player.ytp-player-minimized video.html5-main-video";
+	const video = document.querySelector(selector);
+	return Boolean(video && !video.paused && !video.ended && video.readyState >= 2);
+}
+
 async function setVideoFullscreen (enabled) {
 	if (location.origin !== "https://www.youtube.com") return false;
 	const shorts = /^\/shorts\/[^/]+/.test(location.pathname);
@@ -374,4 +385,4 @@ async function verifyYouTubePlayback (read, action, signal, stillOpen) {
 	return false;
 }
 
-module.exports = { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen };
+module.exports = { controlVideo, inspectYouTubeAd, isYouTubeVideoPlaying, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen };

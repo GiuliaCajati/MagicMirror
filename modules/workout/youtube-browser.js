@@ -5,7 +5,7 @@ const { resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { focusDictationFieldScript, readGoogleSearchFieldScript, replaceSearchFieldScript } = require("./browser-dictation.js");
 const { browserEnvironment } = require("./browser-environment.js");
-const { controlVideo, inspectYouTubeAd, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
+const { controlVideo, inspectYouTubeAd, isYouTubeVideoPlaying, scrollYouTubeSidebar, searchFieldValue, setVideoFullscreen, verifyYouTubePlayback, visibleResults, waitForYouTubeAdSkip, waitForYouTubeResults, youtubeScreen } = require("./youtube-controls.js");
 
 const YOUTUBE_ORIGIN = "https://www.youtube.com";
 const GOOGLE_SEARCH_ORIGINS = new Set(["https://www.google.com", "https://google.com"]);
@@ -29,6 +29,22 @@ function scrollGooglePage (direction) {
 	if (!["https://www.google.com", "https://google.com"].includes(location.origin)) return false;
 	window.scrollBy({ top: direction * Math.round(window.innerHeight * 0.65), behavior: "smooth" });
 	return true;
+}
+
+function pollBrowserInput (origin) {
+	if (location.origin !== origin) return false;
+	const key = Symbol.for("magicmirror.displayInput");
+	if (!window[key]) {
+		const activity = { seen: false };
+		const noteInput = (event) => { if (event.isTrusted) activity.seen = true; };
+		for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) {
+			window.addEventListener(type, noteInput, { capture: true, passive: true });
+		}
+		window[key] = activity;
+	}
+	const seen = window[key].seen;
+	window[key].seen = false;
+	return seen;
 }
 
 // This function runs in the managed Chromium tab, where YouTube can handle
@@ -477,6 +493,17 @@ class YouTubeBrowser {
 		if (GOOGLE_ORIGINS.has(url?.origin)) return "google";
 		if (url?.origin === CHATGPT_ORIGIN) return "chatgpt";
 		return null;
+	}
+
+	async displayState () {
+		return this.withCurrent(async (session) => {
+			const url = await session.pageUrl();
+			const origin = url?.origin;
+			if (origin !== YOUTUBE_ORIGIN && !GOOGLE_ORIGINS.has(origin) && origin !== CHATGPT_ORIGIN) return;
+			const interacted = await session.evaluate(session.targetId, pollBrowserInput, [origin]);
+			const playing = origin === YOUTUBE_ORIGIN && await session.evaluate(session.targetId, isYouTubeVideoPlaying, []);
+			return { interacted: interacted === true, playing: playing === true };
+		});
 	}
 
 	async submitSearchField (signal) {

@@ -16,6 +16,9 @@ const { youtubePanel } = require("../workout/youtube-panel.js");
 const { normalizeEvents } = require("../calendar-panel/calendar-utils.js");
 const { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent, resolveCalendarDay } = require("../calendar-panel/calendar-voice.js");
 const { durationLabel, timerDuration, weatherAnswer } = require("./mirror-answers.js");
+const { DisplayIdle, displaySettings } = require("./display-idle.js");
+const { readBrowserCall } = require("./display-call.js");
+const { createMotionWake } = require("./motion-wake.js");
 
 
 const dataDir = join(__dirname, ".voice-data");
@@ -25,6 +28,8 @@ const dictation = join(dataDir, "dictation-model");
 const RECORDER_FAILURE = 75;
 const RETRY_DELAY = 10_000;
 const AUDIO_DRAIN_MS = 350;
+const DISPLAY_MEDIA_POLL_MS = 2000;
+const rendererDisplayInhibitors = new Set(["workout", "mirror-video"]);
 const RESULT_HINT = "Say a number, part of a title, or scroll down.";
 const wakeOnlyActions = new Set(["PHONE_A_FRIEND", "RESTART_MIRROR", "REBOOT_PI"]);
 const calendarEditActions = new Set(["ADD_EVENT", "MOVE_EVENT", "REMOVE_EVENT"]);
@@ -106,6 +111,7 @@ module.exports = NodeHelper.create({
 			return;
 		}
 		if (this.playingAudio) return;
+		if (utterance.wake === true) this.noteDisplayActivity();
 		if (utterance.followupTimedOut) {
 			if (utterance.dialogue) this.dialogue = null;
 			this.showFeedback("clear");
@@ -163,6 +169,7 @@ module.exports = NodeHelper.create({
 		const answer = turn && utterance.dictation?.trim() && (utterance.dialogueContinuation || !command);
 		const { MM_OLLAMA_URL, MM_OLLAMA_MODEL } = process.env;
 		if (!action && !answer && !request) return;
+		if (!utterance.wake && (action || answer)) this.noteDisplayActivity();
 
 		this.pendingCommand?.abort();
 		this.pendingCommand = new AbortController();
@@ -821,9 +828,85 @@ module.exports = NodeHelper.create({
 		if (this.listening === listening) return;
 		this.listening = listening;
 		if (!this.stopping) {
+			if (listening) this.startDisplayIdle();
+			this.setDisplayInhibited("voice-unavailable", !listening);
 			this.sendSocketNotification("VOICE_LISTENING", listening);
 			if (!listening) this.showFeedback("clear");
 		}
+	},
+
+	startDisplayIdle () {
+		const settings = displaySettings(process.env, process.platform);
+		if (this.displayIdle || !settings) return;
+		const monitor = new AbortController();
+		this.displayMonitor = monitor;
+		const refreshMedia = () => this.refreshDisplayMedia(settings.env, monitor.signal);
+		this.motionWake = createMotionWake({
+			camera: process.env.MM_DISPLAY_MOTION_CAMERA,
+			wake: () => this.noteDisplayActivity(),
+			warn: (message) => Log.warn(message)
+		});
+		this.displayIdle = new DisplayIdle({
+			...settings,
+			beforeStandby: refreshMedia,
+			onState: (asleep) => {
+				if (asleep) this.motionWake.start();
+				else this.motionWake.stop();
+				Log.info(asleep ? "Mirror display in standby." : "Mirror display awake.");
+			},
+			onError: (error) => Log.warn(`Mirror display power: ${error.message}`)
+		});
+		for (const source of this.displayInhibitors ?? []) this.displayIdle.setInhibited(source, true);
+		youtubePanel.onDisplayActivity = () => this.noteDisplayActivity();
+		this.displayIdle.start();
+		this.displayMediaPoll = setInterval(refreshMedia, DISPLAY_MEDIA_POLL_MS).unref();
+		refreshMedia();
+	},
+
+	noteDisplayActivity () {
+		this.motionWake?.stop();
+		return this.displayIdle?.activity();
+	},
+
+	setDisplayInhibited (source, active) {
+		this.displayInhibitors ??= new Set();
+		if (this.displayInhibitors.has(source) === active) return;
+		if (active) {
+			this.displayInhibitors.add(source);
+			this.motionWake?.stop();
+		} else {
+			this.displayInhibitors.delete(source);
+		}
+		this.displayIdle?.setInhibited(source, active);
+	},
+
+	refreshDisplayMedia (env, signal) {
+		if (signal.aborted) return false;
+		this.displayVideoCheck ??= Promise.allSettled([
+			youtubePanel.isPlaying(), publicBrowser.displayState()
+		]).then(([embedded, browser]) => {
+			if (signal.aborted) return false;
+			if (embedded.status === "fulfilled") this.setDisplayInhibited("embedded-youtube", embedded.value === true);
+			if (browser.status === "fulfilled") {
+				this.setDisplayInhibited("chromium-video", browser.value?.playing === true);
+				if (browser.value?.interacted) this.noteDisplayActivity();
+			}
+			return embedded.status === "fulfilled" && browser.status === "fulfilled";
+		}).finally(() => { this.displayVideoCheck = null; });
+		this.displayCallCheck ??= readBrowserCall(env, signal).then((active) => {
+			if (signal.aborted) return false;
+			this.setDisplayInhibited("dot-call", active);
+			this.setDisplayInhibited("call-status-unavailable", false);
+			return true;
+		}, () => {
+			if (signal.aborted) return false;
+			if (!this.displayInhibitors?.has("call-status-unavailable")) {
+				Log.warn("Mirror display standby is waiting for the Pi’s PipeWire call status. Check that pw-dump can run as the mirror user.");
+			}
+			this.setDisplayInhibited("call-status-unavailable", true);
+			return false;
+		}).finally(() => { this.displayCallCheck = null; });
+		return Promise.all([this.displayVideoCheck, this.displayCallCheck]).then(([videoReady, callReady]) => videoReady && callReady);
 	},
 
 	socketNotificationReceived (notification, payload) {
@@ -839,6 +922,10 @@ module.exports = NodeHelper.create({
 			this.calendarEvents = normalizeEvents(payload);
 		} else if (notification === "WORKOUT_VOLUME_REPORT" && this.workoutVolumeRequest?.requestId === payload?.requestId) {
 			this.workoutVolumeRequest?.finish(payload);
+		} else if (notification === "DISPLAY_ACTIVITY") {
+			this.noteDisplayActivity();
+		} else if (notification === "DISPLAY_INHIBITOR" && rendererDisplayInhibitors.has(payload?.name) && typeof payload.active === "boolean") {
+			this.setDisplayInhibited(payload.name, payload.active);
 		} else if (notification === "VOICE_WEATHER_DATA" && payload) {
 			this.weatherData ??= {};
 			const type = payload.type === "current" ? "current" : ["forecast", "daily"].includes(payload.type) ? "forecast" : null;
@@ -853,13 +940,18 @@ module.exports = NodeHelper.create({
 		this.cancelAssistant();
 		clearTimeout(this.retryTimer);
 		clearTimeout(this.timerTimeout);
+		clearInterval(this.displayMediaPoll);
+		this.displayMonitor?.abort();
+		this.motionWake?.stop();
+		youtubePanel.onDisplayActivity = null;
+		const displayStopped = this.displayIdle?.stop();
 		publicBrowser.setTimer(0);
 		const browserClosed = publicBrowser.close();
-		if (!this.recognizer) return browserClosed;
+		if (!this.recognizer) return Promise.all([browserClosed, displayStopped]);
 		const recognizerStopped = new Promise((resolve) => {
 			this.recognizer.once("close", resolve);
 			this.recognizer.kill();
 		});
-		return Promise.all([browserClosed, recognizerStopped]);
+		return Promise.all([browserClosed, recognizerStopped, displayStopped]);
 	}
 });

@@ -58,6 +58,53 @@ function makePanel () {
 }
 
 describe("public YouTube workout panel", () => {
+	it("counts a playing watch video, including ads, but excludes a homepage preview", async () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		const { window } = new JSDOM(`
+			<div id="movie_player" class="ad-showing"><video class="html5-main-video" muted></video></div>
+		`, {
+			url: homePage,
+			runScripts: "outside-only"
+		});
+		try {
+			const video = window.document.querySelector("video");
+			Object.defineProperties(video, {
+				paused: { value: false, writable: true },
+				ended: { value: false, writable: true },
+				readyState: { value: 3 }
+			});
+			webContents.getURL.mockImplementation(() => window.location.href);
+			webContents.executeJavaScript.mockImplementation((script) => Promise.resolve(window.eval(script)));
+			expect(await panel.isPlaying()).toBe(false);
+			window.history.pushState(null, "", watchPage);
+			expect(await panel.isPlaying()).toBe(true);
+			video.paused = true;
+			expect(await panel.isPlaying()).toBe(false);
+			video.paused = false;
+			video.ended = true;
+			expect(await panel.isPlaying()).toBe(false);
+			panel.close();
+			expect(await panel.isPlaying()).toBe(false);
+		} finally {
+			window.close();
+		}
+	});
+
+	it("reports interaction inside the guest without treating repeated keys or pointer jitter as activity", () => {
+		const { panel, WebContentsView } = makePanel();
+		panel.onDisplayActivity = vi.fn();
+		panel.open({ action: "home" }, bounds);
+		const [{ webContents }] = WebContentsView.mock.instances;
+		webContents.emit("before-input-event", {}, { type: "keyDown", isAutoRepeat: true });
+		webContents.emit("before-mouse-event", {}, { type: "mouseMove", movementX: 1, movementY: 1 });
+		expect(panel.onDisplayActivity).not.toHaveBeenCalled();
+		webContents.emit("input-event", {}, { type: "touchStart" });
+		webContents.emit("input-event", {}, { type: "mouseDown" });
+		expect(panel.onDisplayActivity).toHaveBeenCalledOnce();
+	});
+
 	it("opens YouTube for a cold play and reuses the view for repeat play", () => {
 		const { panel, window, WebContentsView } = makePanel();
 		panel.open({ action: "play" }, bounds);

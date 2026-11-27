@@ -44,24 +44,25 @@ Module.register("workout", {
 		return ["workout.css"];
 	},
 
-	openOverlay (url = this.config.url, replace = false) {
+	openOverlay (url = this.config.url, replace = false, workout = true) {
 		if (this.overlay?.isConnected && !replace && !this.searchResults && !this.publicYouTube) return;
 		if (!url) {
 			Log.error("Workout URL is missing from the workout module configuration");
 			return;
 		}
 		const embedUrl = this.getEmbedUrl(url);
-		const content = this.createOverlay("Workout");
+		const content = this.createOverlay(workout ? "Workout" : "YouTube");
 		const iframe = document.createElement("iframe");
 		iframe.src = embedUrl;
-		iframe.title = "Workout video";
+		iframe.title = workout ? "Workout video" : "YouTube video";
 		iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
 		iframe.allowFullscreen = true;
 		iframe.referrerPolicy = "strict-origin-when-cross-origin";
 		content.appendChild(iframe);
+		this.reportDisplayState(workout, false);
 		if (embedUrl.searchParams.get("enablejsapi") === "1" && embedUrl.pathname.startsWith("/embed/")
 			&& ["www.youtube.com", "www.youtube-nocookie.com"].includes(embedUrl.hostname)) {
-			this.connectPlayer(iframe);
+			this.connectPlayer(iframe, workout);
 		}
 	},
 
@@ -201,7 +202,7 @@ Module.register("workout", {
 		return this.youtubeAPI;
 	},
 
-	connectPlayer (iframe) {
+	connectPlayer (iframe, workout) {
 		const playback = { player: null, ready: false, pending: [] };
 		this.playback = playback;
 		this.loadYouTubeAPI().then((api) => {
@@ -213,6 +214,12 @@ Module.register("workout", {
 						playback.ready = true;
 						for (const control of playback.pending) control(target);
 						playback.pending.length = 0;
+					},
+					onStateChange: ({ data }) => {
+						if (this.playback !== playback) return;
+						const playing = data === api.PlayerState.PLAYING;
+						const activeWorkout = workout && (playing || (data !== api.PlayerState.ENDED && this.displayState?.workout));
+						this.reportDisplayState(Boolean(activeWorkout), playing);
 					}
 				}
 			});
@@ -221,6 +228,12 @@ Module.register("workout", {
 			this.playback = null;
 			Log.error(error.message);
 		});
+	},
+
+	reportDisplayState (workout, playing) {
+		if ((this.displayState?.workout ?? false) === workout && (this.displayState?.playing ?? false) === playing) return;
+		this.displayState = { workout, playing };
+		this.sendNotification("WORKOUT_DISPLAY_STATE", this.displayState);
 	},
 
 	controlPlayback (control, publicAction) {
@@ -338,7 +351,7 @@ Module.register("workout", {
 
 	playSearchResult (number) {
 		const result = this.searchResults?.[number - 1];
-		if (result) this.openOverlay(`https://www.youtube.com/watch?v=${encodeURIComponent(result.id)}`, true);
+		if (result) this.openOverlay(`https://www.youtube.com/watch?v=${encodeURIComponent(result.id)}`, true, false);
 	},
 
 	closeOverlay (closePublicYouTube = true) {
@@ -362,6 +375,7 @@ Module.register("workout", {
 		if (iframe) iframe.src = "about:blank";
 		this.overlay.remove();
 		this.overlay = null;
+		this.reportDisplayState(false, false);
 		this.sendNotification("WORKOUT_PANEL_CLOSED");
 		this.searchResults = null;
 		window.removeEventListener("keydown", this.escapeHandler);

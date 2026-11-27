@@ -136,7 +136,7 @@ class CommandRecognizer:
         if addressed and not has_command and all(word["word"] == "[unk]" for word in request_words):
             seconds = DIALOGUE_SECONDS if self.dialogue_followup else FOLLOWUP_SECONDS
             self.followup_until = self.total_bytes + seconds * BYTES_PER_SECOND
-            return {"dictation": "", "awaiting": "command"}
+            return {"dictation": "", "awaiting": "command", "wake": True}
 
         if command_wake:
             result["text"] = " ".join(word["word"] for word in command_words)
@@ -145,6 +145,8 @@ class CommandRecognizer:
         request = " ".join(word["word"] for word in request_words)
         result["dictation"] = request
         result["dictationWords"] = request_words
+        if addressed:
+            result["wake"] = True
         if not addressed and self.dialogue_followup and request:
             result["dialogueContinuation"] = True
         if addressed or (request_words and not self.commands_only):
@@ -158,10 +160,11 @@ class CommandRecognizer:
             return None
         self.next_preview = self.total_bytes + PREVIEW_INTERVAL
         words = json.loads(self.dictation.PartialResult()).get("partial", "").split()
+        wake = not self.assistant_until and " ".join(words[:2]) in self.wake_phrases
         if self.assistant_until:
             if not words:
                 return None
-        elif " ".join(words[:2]) in self.wake_phrases:
+        elif wake:
             words = words[2:]
         elif self.commands_only:
             return None
@@ -175,10 +178,11 @@ class CommandRecognizer:
             return None
 
         text = " ".join(words)
-        if text == self.last_preview:
+        preview = (text, wake)
+        if preview == self.last_preview:
             return None
-        self.last_preview = text
-        return {"preview": text}
+        self.last_preview = preview
+        return {"preview": text, "wake": True} if wake else {"preview": text}
 
     def set_mode(self, mode):
         self.commands.Reset()

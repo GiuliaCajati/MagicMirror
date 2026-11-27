@@ -148,7 +148,7 @@ class WakeRecognitionTest(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
                 self.transcripts([wake, request], [self.timed_words(phrase, scores), request])
-                self.assertEqual(self.recognizer.accept(bytes(3200)), {"dictation": "", "awaiting": "command"})
+                self.assertEqual(self.recognizer.accept(bytes(3200)), {"dictation": "", "awaiting": "command", "wake": True})
                 self.assertEqual(self.recognizer.accept(bytes(3200))["dictation"], "open calendar")
                 self.assertEqual(self.recognizer.followup_until, 0)
 
@@ -158,7 +158,24 @@ class WakeRecognitionTest(unittest.TestCase):
         self.transcripts([free], [command])
         utterance = self.recognizer.accept(bytes(3200))
         self.assertEqual(utterance["text"], "hey magic open calendar")
+        self.assertTrue(utterance["wake"])
         self.assertNotIn("awaiting", utterance)
+
+    def test_wake_is_reported_in_a_partial_result_before_the_command_endpoint(self):
+        wake_and_command = self.timed_words("hey magic open calendar", [0.95] * 4)
+        self.transcripts([wake_and_command], [wake_and_command])
+        self.recognizer.dictation.AcceptWaveform.side_effect = [False, True]
+        self.recognizer.dictation.PartialResult.return_value = json.dumps({"partial": "hey magic open"})
+        self.assertEqual(self.recognizer.accept(bytes(3200)), {"preview": "open", "wake": True})
+        result = self.recognizer.accept(bytes(3200))
+        self.assertTrue(result["wake"])
+        self.assertEqual(result["dictation"], "open calendar")
+
+    def test_only_a_wake_at_the_start_of_dictation_wakes_from_a_preview(self):
+        self.recognizer.dictation.AcceptWaveform.return_value = False
+        self.recognizer.dictation.PartialResult.return_value = json.dumps({"partial": "somebody said hey magic"})
+        self.recognizer.commands.PartialResult.return_value = json.dumps({"partial": ""})
+        self.assertIsNone(self.recognizer.accept(bytes(3200)))
 
     def test_local_question_captures_one_unaddressed_followup(self):
         self.recognizer.commands = Mock()

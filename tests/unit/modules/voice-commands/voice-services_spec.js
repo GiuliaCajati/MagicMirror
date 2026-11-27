@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CalendarVoice from "../../../../modules/calendar-panel/calendar-voice";
+import Display from "../../../../modules/voice-commands/display-idle";
 import MirrorAnswers from "../../../../modules/voice-commands/mirror-answers";
 
 const helperPath = new URL("../../../../modules/voice-commands/node_helper.js", import.meta.url);
@@ -33,6 +34,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
 		results: vi.fn().mockResolvedValue({ count: 3 }),
 		controlYouTube: vi.fn().mockResolvedValue(true),
+		displayState: vi.fn().mockResolvedValue(undefined),
 		skipAd: vi.fn().mockResolvedValue("skipped"),
 		setFullscreen: vi.fn().mockResolvedValue(true),
 		scrollSidebar: vi.fn().mockResolvedValue("scrolled"),
@@ -45,6 +47,7 @@ function setupHelper (runtime = process, dependencies = {}) {
 	const youtubePanel = {
 		available: false,
 		opened: false,
+		isPlaying: vi.fn().mockResolvedValue(false),
 		typeText: vi.fn().mockResolvedValue(true),
 		screen: vi.fn().mockResolvedValue("youtube-results"),
 		waitForResults: vi.fn().mockResolvedValue({ count: 3 }),
@@ -79,6 +82,28 @@ function setupHelper (runtime = process, dependencies = {}) {
 }
 
 /**
+ * Enable the real idle controller with fake display power and call state.
+ * @returns {object} The voice helper and display fakes.
+ */
+function setupDisplay () {
+	vi.useFakeTimers();
+	const power = vi.fn().mockResolvedValue(undefined);
+	const call = vi.fn().mockResolvedValue(false);
+	const motion = { start: vi.fn(), stop: vi.fn() };
+	const helper = setupHelper(process, {
+		"./display-idle.js": {
+			DisplayIdle: class extends Display.DisplayIdle {
+				constructor (settings) { super({ ...settings, setPower: power }); }
+			},
+			displaySettings: () => ({ idleSeconds: 10, env: {} })
+		},
+		"./display-call.js": { readBrowserCall: call },
+		"./motion-wake.js": { createMotionWake: () => motion }
+	});
+	return { helper, power, call, motion };
+}
+
+/**
  * Attach a recognizer that acknowledges question and resume modes.
  * @param {object} helper Voice helper.
  * @param {boolean} holdMute Wait for the test to acknowledge mute mode.
@@ -97,6 +122,54 @@ function attachRecognizer (helper, holdMute = false) {
 }
 
 describe("voice command services", () => {
+	it("wakes on the wake phrase and opens the calendar from the same sentence", async () => {
+		const { helper, power, motion } = setupDisplay();
+		helper.setListening(true);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(power.mock.calls).toEqual([[true], [false]]);
+		expect(motion.start).toHaveBeenCalledOnce();
+		expect(helper.listening).toBe(true);
+
+		const waking = Promise.withResolvers();
+		power.mockReturnValueOnce(waking.promise);
+		await helper.handleRecognition({ preview: "open", wake: true });
+		await helper.handleRecognition({ dictation: "open calendar", wake: true });
+		expect(power).toHaveBeenLastCalledWith(true);
+		expect(motion.stop).toHaveBeenCalled();
+		expect(helper.sendSocketNotification).toHaveBeenCalledWith("VOICE_COMMAND", "OPEN_CALENDAR");
+		waking.resolve();
+		await helper.stop();
+	});
+
+	it("holds standby during workouts, playback and calls, then sleeps with an idle YouTube tab", async () => {
+		const { helper, power, call, motion } = setupDisplay();
+		call.mockResolvedValue(true);
+		helper.setListening(true);
+		await vi.advanceTimersByTimeAsync(12_000);
+		expect(power).toHaveBeenCalledExactlyOnceWith(true);
+		call.mockResolvedValue(false);
+		helper.socketNotificationReceived("DISPLAY_INHIBITOR", { name: "workout", active: true });
+		await vi.advanceTimersByTimeAsync(12_000);
+		expect(power).toHaveBeenCalledTimes(1);
+		helper.youtubePanel.isPlaying.mockResolvedValue(true);
+		helper.socketNotificationReceived("DISPLAY_INHIBITOR", { name: "workout", active: false });
+		await vi.advanceTimersByTimeAsync(12_000);
+		expect(power).toHaveBeenCalledTimes(1);
+		helper.youtubePanel.isPlaying.mockResolvedValue(false);
+		helper.publicYouTube.displayState.mockResolvedValue({ playing: true, interacted: false });
+		await vi.advanceTimersByTimeAsync(12_000);
+		expect(power).toHaveBeenCalledTimes(1);
+		helper.publicYouTube.displayState.mockResolvedValue({ playing: false, interacted: false });
+		await vi.advanceTimersByTimeAsync(12_000);
+		expect(power.mock.calls).toEqual([[true], [false]]);
+
+		call.mockResolvedValue(true);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(power.mock.calls).toEqual([[true], [false], [true]]);
+		expect(motion.stop).toHaveBeenCalled();
+		await helper.stop();
+	});
+
 	it("captures one question, calls local Ollama chat, and mutes the recognizer before speech", async () => {
 		const helper = setupHelper();
 		const recognizer = attachRecognizer(helper, true);

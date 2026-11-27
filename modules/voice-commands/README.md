@@ -39,6 +39,43 @@ From where you normally stand, say **Hey Magic** by itself and look for **Say a 
 
 If the reSpeaker records your voice quietly, set `export MM_VOICE_GAIN=2` in the Pi's `~/.config/magicmirror/voice.env`, source the file in your launcher, and restart MagicMirror. Gain is a multiplier from 1 to 8. Start at 2 and lower it if background sound becomes a problem. A value of 1 uses the incoming level directly. [WirePlumber input controls](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html)
 
+### HDMI standby and wake
+
+MagicMirror puts the HDMI display into Wayland standby after five minutes of inactivity. **Hey Magic** wakes it, and a command in the same sentence still runs. The idle timer waits while a workout, video, or browser call is active. Dot call detection uses the state of local Chromium microphone or camera streams reported by PipeWire. The monitor reads stream metadata. [Wayland output power](https://manpages.debian.org/trixie/wlopm/wlopm.1.en.html) · [PipeWire state](https://docs.pipewire.org/page_man_pw-dump_1.html)
+
+Run this on the Pi as the mirror user with its Wayland desktop running.
+
+```sh
+cd ~/MagicMirror
+git pull --ff-only origin main
+sudo apt-get --error-on=any update
+sudo apt-get --no-remove install wlopm pipewire-bin
+wlopm
+pw-dump >/dev/null
+sudo raspi-config nonint get_blanking
+pgrep -a -x swayidle
+systemctl --user list-timers --all --no-pager
+grep -HnE 'swayidle|wlopm|dpms_timeout' "$HOME/.config/labwc/autostart" /etc/xdg/labwc/autostart "$HOME/.config/wayfire.ini" 2>/dev/null
+```
+
+If `get_blanking` reports `0` and `pgrep` shows Raspberry Pi OS’s stock `swayidle` display timeout, run `sudo raspi-config nonint do_blanking 1` and log out and back into the Pi desktop before testing. If you have a custom idle service, remove its display timeout from that service and keep any unrelated actions. With multiple HDMI outputs, set `MM_DISPLAY_OUTPUT` to the mirror’s exact output name from `wlopm`. [Raspberry Pi screen blanking](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-screen-blanking) · [Trixie blanking settings](https://github.com/RPi-Distro/raspi-config/blob/trixie/raspi-config#L3038-L3142)
+
+Stop the current MagicMirror instance. From a Pi desktop terminal, launch a 10-second test with your existing voice settings.
+
+```sh
+cd ~/MagicMirror
+if [ -r "$HOME/.config/magicmirror/voice.env" ]; then
+  . "$HOME/.config/magicmirror/voice.env"
+fi
+MM_DISPLAY_IDLE_SECONDS=10 npm start
+```
+
+Wait ten seconds with the mirror idle, then say **Hey Magic, open calendar** in one sentence. The display should wake with the calendar open. Repeat with an idle YouTube tab, a playing video, a paused workout in progress, and an active Dot call. Verify that portrait orientation and HDMI audio return after waking. Press **Ctrl+C** in the test terminal, then start the usual launcher for the default 300 seconds. Set `MM_DISPLAY_IDLE_SECONDS=0` in the launcher environment to disable MagicMirror’s standby.
+
+From the MagicMirror checkout, `node -e 'require("./modules/voice-commands/display-call").readBrowserCall(process.env).then(console.log)'` reports whether PipeWire sees an active Chromium or Dot capture stream. It should print `true` during the call and `false` after the call ends.
+
+For optional motion wake, set `MM_DISPLAY_MOTION_CAMERA=rpicam` in the launcher environment for a CSI camera. Check that `rpicam-vid` is installed. For a USB camera, install `ffmpeg` and set `MM_DISPLAY_MOTION_CAMERA=/dev/video0` or use its stable path under `/dev/v4l/by-id/`. The camera runs only in standby and processes low-resolution frames in memory. Wait four seconds after standby before testing a walk-up so the camera can adjust to the light change. [Raspberry Pi camera tools](https://www.raspberrypi.com/documentation/accessories/camera-software.html#rpicam-vid) · [FFmpeg video capture](https://ffmpeg.org/ffmpeg-devices.html#video4linux2_002c-v4l2)
+
 ## Hands-free use
 
 Say **Hey Magic** or **Hey Mirror**, then speak a command. **Help** or **What can I say?** gives up to three examples for the screen you’re using. Say **More** for the next examples. When **Listening…** appears after a reply, say the next command or answer without another wake phrase. **Repeat that**, **Try again**, and **Cancel** work during a prompt. After about 20 seconds of silence, use the wake phrase again.
