@@ -1,8 +1,8 @@
-/* Let the artwork take its own row above the footer modules and ticker. */
+/* Keep the picker above the footer modules and ticker. */
 .region.bottom.bar:has(> .bottom.center .home-profiles) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-areas: "art art" "left right" "ticker ticker";
+  grid-template-areas: "profile profile" "left right" "ticker ticker";
 
   > .bottom {
     position: static;
@@ -10,7 +10,7 @@
   }
 
   > .bottom.center {
-    grid-area: art;
+    grid-area: profile;
   }
 
   > .bottom.left {
@@ -34,27 +34,6 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
   display: none;
 }
 
-.home-profile {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-}
-
-.home-profile-art {
-  width: auto;
-  height: auto;
-}
-
-.home-profile-art--giulia {
-  max-width: min(56vw, 620px);
-  max-height: clamp(40px, 38vh - 230px, 144px);
-}
-
-.home-profile-art--dylan {
-  max-width: min(84vw, 705px);
-  max-height: min(var(--dylan-art-size, 705px), var(--dylan-available-size, 0px));
-}
-
 .home-profile-picker {
   padding: 3px 7px;
   border: 1px solid var(--color-text-dimmed);
@@ -66,16 +45,4 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
   font-size: var(--font-size-xsmall);
   line-height: 1.2;
   cursor: pointer;
-}
-
-@media (max-aspect-ratio: 3 / 4) {
-  .home-profile-art--giulia {
-    max-height: min(250px, 15vh, max(40px, 30vh - 185px));
-  }
-}
-
-@media (aspect-ratio > 3 / 4) {
-  body:has(.home-profile-art--dylan:not([hidden])) {
-    --dylan-art-size: min(calc(3 * clamp(40px, 38vh - 230px, 144px)), max(120px, 100vw - 900px));
-  }
 }
