@@ -46,7 +46,8 @@ Module.register("pi-temperature", {
 			message = "I said MagicMirror, not air fryer!";
 		}
 
-		wrapper.textContent = `${emoji} ${this.temperature.toFixed(1)}°C · ${message}`;
+		const fahrenheit = (this.temperature * 9) / 5 + 32;
+		wrapper.textContent = `${emoji} ${fahrenheit.toFixed(1)}°F · ${message}`;
 		return wrapper;
 	}
 });
