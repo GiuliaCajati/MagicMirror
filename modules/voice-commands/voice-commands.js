@@ -13,6 +13,7 @@ Module.register("voice-commands", {
 			if (this.nativeVideoPlaying) this.checkDisplayVideo();
 		}).observe(document.documentElement, { childList: true, subtree: true });
 		window.addEventListener("pagehide", () => {
+			this.workoutTimer?.stop();
 			this.setDisplayInhibitor("workout", false);
 			this.setDisplayInhibitor("mirror-video", false);
 		});
@@ -48,11 +49,17 @@ Module.register("voice-commands", {
 		return ["voice-commands.css"];
 	},
 
+	getScripts () {
+		return ["workout-timer.js"];
+	},
+
 	notificationReceived (notification, payload, sender) {
 		if (notification === "DOM_OBJECTS_CREATED") {
 			this.sendSocketNotification("GET_VOICE_STATUS");
 			this.setDisplayInhibitor("workout", this.displayInhibitors.get("workout") ?? false);
 			this.checkDisplayVideo();
+		} else if (notification === "HOME_PROFILE_CHANGED" && sender?.name === "home-profiles") {
+			this.setWorkoutTimerProfile(payload);
 		} else if (notification === "CALENDAR_EVENTS" && sender?.name === "calendar") {
 			this.sendSocketNotification("VOICE_CALENDAR_DATA", payload);
 		} else if (notification === "WORKOUT_VOLUME_REPORT" && sender?.name === "workout") {
@@ -64,7 +71,9 @@ Module.register("voice-commands", {
 		} else if (notification === "WEATHER_UPDATED" && sender?.name === "weather") {
 			const { type, tempUnits, updateInterval } = sender.config;
 			this.sendSocketNotification("VOICE_WEATHER_DATA", {
-				type, tempUnits, updateInterval,
+				type,
+				tempUnits,
+				updateInterval,
 				current: sender.currentWeatherObject?.simpleClone(),
 				forecast: sender.getForecastArray()?.map((entry) => entry.simpleClone())
 			});
@@ -77,15 +86,35 @@ Module.register("voice-commands", {
 
 	socketNotificationReceived (notification, payload) {
 		if (notification === "VOICE_COMMAND") {
-			if (typeof payload === "string") this.sendNotification(payload);
+			const action = payload?.action ?? payload;
+			if (action === "START_WORKOUT_TIMER") this.workoutTimer?.start();
+			else if (action === "STOP_WORKOUT_TIMER") this.workoutTimer?.stop();
+			else if (typeof payload === "string") this.sendNotification(payload);
 			else if (payload?.action) this.sendNotification(payload.action, payload.value);
 		} else if (notification === "VOICE_LISTENING") {
+			this.voiceListening = payload === true;
 			this.sendNotification(notification, payload);
 			if (!payload) this.clearFeedback();
 		} else if (notification === "VOICE_FEEDBACK") {
 			this.showFeedback(payload);
 		} else if (notification === "VOICE_TIMER") {
 			this.showTimer(payload);
+		}
+	},
+
+	setWorkoutTimerProfile (profile) {
+		if (profile === "giulia") {
+			this.workoutTimer ??= new window.WorkoutTimer({
+				onActive: (active) => this.setDisplayInhibitor("workout-timer", active),
+				playRemoteChime: () => {
+					if (!this.voiceListening) return false;
+					this.sendSocketNotification("WORKOUT_TIMER_CHIME");
+					return true;
+				}
+			});
+		} else {
+			this.workoutTimer?.close();
+			this.workoutTimer = null;
 		}
 	},
 
@@ -99,8 +128,7 @@ Module.register("voice-commands", {
 		timer.setAttribute("role", "timer");
 		document.body.append(timer);
 		const tick = () => {
-			const seconds = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
-			timer.textContent = `Rest · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+			timer.textContent = `Rest · ${window.WorkoutTimer.formatTime(endsAt - Date.now())}`;
 		};
 		tick();
 		this.timerInterval = window.setInterval(tick, 250);

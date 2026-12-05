@@ -41,3 +41,99 @@
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
+
+.workout-timer-card {
+  position: fixed;
+  top: var(--gap-body-top);
+  right: var(--gap-body-right);
+  z-index: 2;
+  box-sizing: border-box;
+  width: min(286px, 46vw);
+  padding: clamp(9px, 1.25vw, 16px);
+  border: 1px solid #579a9f;
+  border-radius: 18px;
+  background: radial-gradient(ellipse at top left, #216266, #0d2638 78%);
+  color: #f6fbff;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-timer-display:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px clamp(6px, 1.2vw, 14px);
+  margin-bottom: 10px;
+}
+
+.workout-timer-countdown {
+  color: #ffdf9a;
+  font-size: clamp(30px, 4.7vw, 48px);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.workout-timer-details {
+  font-size: clamp(13px, 1.5vw, 17px);
+  line-height: 1.25;
+}
+
+.workout-timer-round {
+  font-weight: 700;
+}
+
+.workout-timer-total,
+.workout-timer-caption {
+  color: #cceced;
+}
+
+.workout-timer-progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  appearance: none;
+  background: #19394c;
+  accent-color: #ffb789;
+
+  &::-webkit-progress-bar {
+    background: #19394c;
+  }
+
+  &::-webkit-progress-value {
+    border-radius: 999px;
+    background: linear-gradient(90deg, #77e3dc, #ffb789);
+  }
+}
+
+.workout-timer-button {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border: 1px solid #f8d09c;
+  border-radius: 10px;
+  background: #ffcf98;
+  color: #1e2834;
+  font: inherit;
+  font-size: clamp(14px, 1.7vw, 19px);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover,
+  &:focus-visible {
+    background: #ffe1ad;
+    outline: 2px solid #fff0ce;
+    outline-offset: 2px;
+  }
+}
+
+.workout-timer-caption {
+  margin-top: 6px;
+  font-size: clamp(12px, 1.4vw, 16px);
+  line-height: 1.2;
+  text-align: center;
+}

@@ -105,6 +105,8 @@ Say **Volume up**, **Make it quieter**, **Set the volume to fifty percent**, **M
 
 The workout button still opens the saved workout and its bottom-panel YouTube button. The workout module’s `url`, `smileUrl`, and optional `savedWorkouts` are still used by **Start my workout** and **Play my [name]**. Say **Set a 90-second rest timer** to show a countdown and hear a chime at the end. **How much time is left?** and **Cancel timer** work while the timer is running.
 
+On Giulia’s profile, use **Start Workout Timer** or say **Hey Magic, start workout timer**. The top card shows the remaining round and workout time. It chimes at each 45-second boundary and finishes after the final 30-second round, for a total of eight minutes. Use the stop button or say **Stop workout timer** to end it early.
+
 Say **Day view** or **Week view** to open today or this week. You can also say **Show next week**, **Day view for December third**, or **Show the week of December third**. **Open calendar**, **What’s next?**, and **What’s on Friday?** still work. After an answer, you can say just the next date you want to check. The calendar reads from the existing feed.
 
 Say **Hey Magic, switch to Home** for the plain dashboard. Say **Hey Magic, switch to Giulia**, **Hey Magic, switch to Dylan**, or **Hey Magic, switch to Dylan’s profile** to choose a profile with artwork. The profile picker at the bottom of the dashboard makes the same change. The mirror remembers the selected profile.

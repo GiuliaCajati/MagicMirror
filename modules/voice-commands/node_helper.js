@@ -29,7 +29,7 @@ const RECORDER_FAILURE = 75;
 const RETRY_DELAY = 10_000;
 const AUDIO_DRAIN_MS = 350;
 const DISPLAY_MEDIA_POLL_MS = 2000;
-const rendererDisplayInhibitors = new Set(["workout", "mirror-video"]);
+const rendererDisplayInhibitors = new Set(["workout", "mirror-video", "workout-timer"]);
 const RESULT_HINT = "Say a number, part of a title, or scroll down.";
 const wakeOnlyActions = new Set(["PHONE_A_FRIEND", "RESTART_MIRROR", "REBOOT_PI"]);
 const calendarEditActions = new Set(["ADD_EVENT", "MOVE_EVENT", "REMOVE_EVENT"]);
@@ -731,9 +731,13 @@ module.exports = NodeHelper.create({
 		this.timerTimeout = setTimeout(() => {
 			this.updateTimer(0);
 			this.showFeedback("reply", "Rest timer finished.");
-			const signal = AbortSignal.timeout(5000);
-			this.withMutedAudio(() => playChime(signal), signal).catch((error) => Log.warn(`Rest timer chime failed: ${error.message}`));
+			this.playTimerChime();
 		}, Math.max(0, endsAt - Date.now()));
+	},
+
+	playTimerChime () {
+		const signal = AbortSignal.timeout(5000);
+		this.withMutedAudio(() => playChime(signal), signal).catch((error) => Log.warn(`Timer chime failed: ${error.message}`));
 	},
 
 	async beginAssistant () {
@@ -1000,6 +1004,8 @@ module.exports = NodeHelper.create({
 			this.noteDisplayActivity();
 		} else if (notification === "DISPLAY_INHIBITOR" && rendererDisplayInhibitors.has(payload?.name) && typeof payload.active === "boolean") {
 			this.setDisplayInhibited(payload.name, payload.active);
+		} else if (notification === "WORKOUT_TIMER_CHIME") {
+			this.playTimerChime();
 		} else if (notification === "VOICE_WEATHER_DATA" && payload) {
 			this.weatherData ??= {};
 			const type = payload.type === "current" ? "current" : ["forecast", "daily"].includes(payload.type) ? "forecast" : null;

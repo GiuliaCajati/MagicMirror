@@ -14,6 +14,8 @@ describe("mirror voice commands", () => {
 		["Hey Magic, close my calendar", "CLOSE_CALENDAR"],
 		["hide the calendar please", "CLOSE_CALENDAR"],
 		["Start my workout", "START_WORKOUT"],
+		["Hey Magic, start workout timer", "START_WORKOUT_TIMER"],
+		["Hey Magic, stop the workout timer", "STOP_WORKOUT_TIMER"],
 		["play the work out", "START_WORKOUT"],
 		["stop workout", "STOP_WORKOUT"],
 		["open calender", "OPEN_CALENDAR"],
@@ -103,6 +105,16 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ dictation: "switch to dylans profile" }).command).toEqual(command);
 		expect(interpretUtterance({ dictation: "switch to dillon's profile" }).command).toEqual(command);
 		expect(interpretUtterance({ text, dictation: "switch to [unk] profile" }).command).toEqual(command);
+	});
+
+	it.each([
+		["start workout timer", "START_WORKOUT_TIMER"],
+		["stop workout timer", "STOP_WORKOUT_TIMER"]
+	])("recognizes %j through both voice decoders", (dictation, command) => {
+		const text = `hey magic ${dictation}`;
+		expect(commandGrammar).toContain(text);
+		expect(interpretUtterance({ dictation }).command).toBe(command);
+		expect(interpretUtterance({ text, dictation: "[unk]" }).command).toBe(command);
 	});
 
 	it("includes every action and lets the recognizer report unrelated speech", () => {

@@ -39,6 +39,8 @@ const profileSwitchPhrases = new Map([
 const normalizedProfileSwitchPhrases = new Map(Array.from(profileSwitchPhrases, ([phrase, profile]) => [normalizeSpeech(phrase), profile]));
 
 const fixedPhrases = new Map([
+	["START_WORKOUT_TIMER", ["start workout timer", "start the workout timer", "start my workout timer"]],
+	["STOP_WORKOUT_TIMER", ["stop workout timer", "stop the workout timer", "cancel workout timer", "cancel the workout timer"]],
 	["START_VIDEO", ["start video", "start the video", "play video", "play the video"]],
 	["PAUSE_WORKOUT", ["pause", "pause it", "pause playback", "pause video", "pause the video", "pause workout", "pause my workout", "pause the workout"]],
 	["RESUME_WORKOUT", ["resume", "resume it", "resume video", "resume the video", "resume workout", "resume my workout", "resume the workout", "keep playing", "continue playing", "play again", "unpause"]],

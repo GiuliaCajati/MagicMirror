@@ -36,7 +36,8 @@ Module.register("home-profiles", {
 	},
 
 	notificationReceived (notification, profile) {
-		if (notification === "SWITCH_HOME_PROFILE") this.switchProfile(profile);
+		if (notification === "DOM_OBJECTS_CREATED") this.sendNotification("HOME_PROFILE_CHANGED", this.activeProfile);
+		else if (notification === "SWITCH_HOME_PROFILE") this.switchProfile(profile);
 	},
 
 	switchProfile (profile) {
@@ -48,5 +49,6 @@ Module.register("home-profiles", {
 		} catch (error) {
 			Log.warn("Could not save the home profile", error);
 		}
+		this.sendNotification("HOME_PROFILE_CHANGED", profile);
 	}
 });
