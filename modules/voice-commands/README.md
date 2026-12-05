@@ -107,7 +107,7 @@ The workout button still opens the saved workout and its bottom-panel YouTube bu
 
 Say **Day view** or **Week view** to open today or this week. You can also say **Show next week**, **Day view for December third**, or **Show the week of December third**. **Open calendar**, **What’s next?**, and **What’s on Friday?** still work. After an answer, you can say just the next date you want to check. The calendar reads from the existing feed.
 
-Say **Hey Magic, switch to Giulia** or **Hey Magic, switch to Dylan** to change the home screen artwork. The profile picker at the bottom of the dashboard makes the same change. The mirror remembers the selected profile.
+Say **Hey Magic, switch to Giulia**, **Hey Magic, switch to Dylan**, or **Hey Magic, switch to Dylan’s profile** to change the home screen artwork. The profile picker at the bottom of the dashboard makes the same change. The mirror remembers the selected profile.
 
 **How’s the weather?**, **What’s the high today?**, and **Will it rain today?** use the mirror’s weather data. After a weather answer, **What about tomorrow?** keeps the same subject.
 

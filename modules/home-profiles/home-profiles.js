@@ -54,6 +54,7 @@ Module.register("home-profiles", {
 
 	notificationReceived (notification, profile) {
 		if (notification === "SWITCH_HOME_PROFILE") this.switchProfile(profile);
+		if (notification === "DOM_OBJECTS_CREATED") this.watchArtworkSpace();
 	},
 
 	switchProfile (profile) {
@@ -71,5 +72,32 @@ Module.register("home-profiles", {
 		if (!this.picker) return;
 		this.picker.value = this.activeProfile;
 		for (const [id, image] of this.images) image.hidden = id !== this.activeProfile;
+		this.fitDylanArtwork();
+	},
+
+	watchArtworkSpace () {
+		this.dashboardContent = document.querySelectorAll(".region.top .module-content, .region.lower.third .module-content");
+		const footer = document.querySelectorAll(".region.bottom.bar > .container, .region.bottom.bar > .bottom:not(.center) > .container");
+		const observer = new ResizeObserver(() => this.fitDylanArtwork());
+		for (const element of [document.body, this.picker, ...this.dashboardContent, ...footer]) observer.observe(element);
+	},
+
+	fitDylanArtwork () {
+		if (this.activeProfile !== "dylan" || !this.dashboardContent || !this.picker.offsetHeight) return;
+
+		const picker = this.picker.getBoundingClientRect();
+		const center = (picker.left + picker.right) / 2;
+		const bottom = picker.top - parseFloat(getComputedStyle(this.picker.parentElement).rowGap);
+		const gap = 12;
+		let size = bottom;
+		for (const element of this.dashboardContent) {
+			const rect = element.getBoundingClientRect();
+			if (!rect.height || rect.top >= bottom) continue;
+			// A centered square can fit below the content or in the space beside it.
+			const widthBeside = 2 * (Math.max(rect.left - center, center - rect.right) - gap);
+			const heightBelow = bottom - rect.bottom - gap;
+			size = Math.min(size, Math.max(widthBeside, heightBelow));
+		}
+		this.images.get("dylan").style.setProperty("--dylan-available-size", `${Math.max(0, size)}px`);
 	}
 });

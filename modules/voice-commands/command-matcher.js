@@ -27,8 +27,13 @@ const profileSwitchPhrases = new Map([
 	["switch to giulia", "giulia"],
 	["switch to julia", "giulia"],
 	["switch to dylan", "dylan"],
-	["switch to dillon", "dylan"]
+	["switch to dillon", "dylan"],
+	["switch to dylan's profile", "dylan"],
+	["switch to dillon's profile", "dylan"],
+	["switch to dylan profile", "dylan"],
+	["switch to dillon profile", "dylan"]
 ]);
+const normalizedProfileSwitchPhrases = new Map(Array.from(profileSwitchPhrases, ([phrase, profile]) => [normalizeSpeech(phrase), profile]));
 
 const fixedPhrases = new Map([
 	["START_VIDEO", ["start video", "start the video", "play video", "play the video"]],
@@ -328,7 +333,7 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	const simpleVolume = mediaPhrase.replace(/ (?:a little(?: bit)?|a bit)$/, "");
 	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
-	const profile = profileSwitchPhrases.get(phrase);
+	const profile = normalizedProfileSwitchPhrases.get(phrase.replace(/ (dylan|dillon)s profile$/, " $1 s profile"));
 	if (profile) return { action: "SWITCH_HOME_PROFILE", value: profile };
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
 		if (phrases.includes(phrase)

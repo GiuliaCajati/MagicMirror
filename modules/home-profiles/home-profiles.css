@@ -43,18 +43,16 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
 .home-profile-art {
   width: auto;
   height: auto;
-  max-width: var(--profile-art-width);
-  max-height: min(var(--profile-art-height), clamp(40px, 38vh - 230px, 144px));
 }
 
 .home-profile-art--giulia {
-  --profile-art-width: min(56vw, 620px);
-  --profile-art-height: 250px;
+  max-width: min(56vw, 620px);
+  max-height: clamp(40px, 38vh - 230px, 144px);
 }
 
 .home-profile-art--dylan {
-  --profile-art-width: min(28vw, 235px);
-  --profile-art-height: 235px;
+  max-width: min(84vw, 705px);
+  max-height: min(var(--dylan-art-size, 705px), var(--dylan-available-size, 0px));
 }
 
 .home-profile-picker {
@@ -71,7 +69,13 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
 }
 
 @media (max-aspect-ratio: 3 / 4) {
-  .home-profile-art {
-    max-height: min(var(--profile-art-height), 15vh, max(40px, 30vh - 185px));
+  .home-profile-art--giulia {
+    max-height: min(250px, 15vh, max(40px, 30vh - 185px));
+  }
+}
+
+@media (aspect-ratio > 3 / 4) {
+  body:has(.home-profile-art--dylan:not([hidden])) {
+    --dylan-art-size: min(calc(3 * clamp(40px, 38vh - 230px, 144px)), max(120px, 100vw - 900px));
   }
 }

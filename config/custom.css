@@ -183,6 +183,35 @@ header {
   }
 }
 
+body:has(.home-profile-art--dylan:not([hidden])) .region.lower.third {
+  top: 42%;
+  box-sizing: border-box;
+}
+
+body:has(.home-profile-art--dylan:not([hidden])) .region.lower.third .compliments .xlarge {
+  font-size: clamp(21px, 3.5vw, 42px);
+}
+
+@media (aspect-ratio > 3 / 4) {
+  body:has(.home-profile-art--dylan:not([hidden])) {
+    .region.lower.third {
+      top: 34%;
+    }
+
+    .region.lower.third .compliments .xlarge {
+      font-size: clamp(21px, 2.5vw, 36px);
+    }
+
+    .region.top.left {
+      max-width: calc((100vw - var(--dylan-art-size)) / 2 - var(--gap-body-left) - 12px);
+    }
+
+    .region.top.right {
+      max-width: calc((100vw - var(--dylan-art-size)) / 2 - var(--gap-body-right) - 12px);
+    }
+  }
+}
+
 @media (max-width: 700px) {
   :root {
     --font-size: 17px;
