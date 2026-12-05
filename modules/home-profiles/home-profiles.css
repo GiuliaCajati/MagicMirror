@@ -95,7 +95,7 @@ body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
     width: var(--weather-icon-size);
     aspect-ratio: 1;
     vertical-align: middle;
-    background: url("../../assets/profiles/giulia-weather.png") var(--weather-icon-tile) / 300% 300% no-repeat;
+    background: url("../../assets/profiles/giulia-weather-drawn.png") var(--weather-icon-tile) / 300% 300% no-repeat;
 
     &::before {
       visibility: var(--weather-icon-glyph, visible);
