@@ -87,6 +87,14 @@ describe("mirror voice commands", () => {
 		expect(interpretUtterance({ text, dictation: "switch to [unk]" }).command).toEqual(command);
 	});
 
+	it.each(["switch to home", "switch to home profile", "switch to the home profile"])("switches to Home with %j", (dictation) => {
+		const text = `hey magic ${dictation}`;
+		const command = { action: "SWITCH_HOME_PROFILE", value: "home" };
+		expect(commandGrammar).toContain(text);
+		expect(matchCommand(text)).toEqual(command);
+		expect(interpretUtterance({ dictation }).command).toEqual(command);
+	});
+
 	it("recognizes Dylan’s profile in the speech grammar and dictation", () => {
 		const text = "hey magic switch to dylan's profile";
 		const command = { action: "SWITCH_HOME_PROFILE", value: "dylan" };

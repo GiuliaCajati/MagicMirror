@@ -41,7 +41,9 @@ body::before {
 
 body:has(.home-profile-picker option[value="giulia"]:checked) {
   --home-profile-artwork: url("../assets/profiles/camogli-harbor.png");
-  --home-profile-art-position: 61% center;
+  --home-profile-art-position: center bottom;
+  --home-profile-art-filter: saturate(1.25);
+  --home-profile-shade: linear-gradient(180deg, rgb(3 5 6 / 33%) 0% 38%, rgb(3 5 6 / 8%) 68% 85%, rgb(3 5 6 / 45%) 100%);
 }
 
 body:has(.home-profile-picker option[value="dylan"]:checked) {
@@ -49,15 +51,16 @@ body:has(.home-profile-picker option[value="dylan"]:checked) {
   --home-profile-art-position: 60% center;
 }
 
-body:has(.home-profiles:not(.hidden) .home-profile-picker):not(:has(#calendar-panel, .workout-overlay)) {
+body:has(.home-profiles:not(.hidden) .home-profile-picker option:checked:is([value="giulia"], [value="dylan"])):not(:has(#calendar-panel, .workout-overlay)) {
   --color-text: #ebeff1;
   --color-text-dimmed: #c4cdd1;
 
   &::before {
     background:
       linear-gradient(90deg, rgb(3 5 6 / 20%), transparent 30% 62%, rgb(3 5 6 / 35%)),
-      linear-gradient(180deg, rgb(3 5 6 / 76%) 0% 40%, rgb(3 5 6 / 28%) 63%, rgb(3 5 6 / 78%) 100%),
+      var(--home-profile-shade, linear-gradient(180deg, rgb(3 5 6 / 76%) 0% 40%, rgb(3 5 6 / 28%) 63%, rgb(3 5 6 / 78%) 100%)),
       var(--home-profile-artwork) var(--home-profile-art-position) / cover no-repeat;
+    filter: var(--home-profile-art-filter, none);
   }
 }
 

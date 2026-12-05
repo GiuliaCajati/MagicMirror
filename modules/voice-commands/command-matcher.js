@@ -24,6 +24,9 @@ const browserTargets = [
 	["OPEN_CHATGPT", ["chatgpt", "chat gpt", "chat g p t", "chat g p tee"]]
 ];
 const profileSwitchPhrases = new Map([
+	["switch to home", "home"],
+	["switch to home profile", "home"],
+	["switch to the home profile", "home"],
 	["switch to giulia", "giulia"],
 	["switch to julia", "giulia"],
 	["switch to dylan", "dylan"],

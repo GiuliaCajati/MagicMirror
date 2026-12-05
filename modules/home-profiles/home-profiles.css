@@ -46,3 +46,106 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
   line-height: 1.2;
   cursor: pointer;
 }
+
+body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
+  box-sizing: border-box;
+  padding: clamp(10px, 1.35vw, 20px);
+  margin-bottom: clamp(14px, 1.5vh, 28px);
+  border: 1px solid rgb(124 223 228 / 34%);
+  border-radius: 18px;
+  background: radial-gradient(ellipse at top right, rgb(43 164 170 / 34%), transparent 72%), rgb(9 24 39 / 92%);
+  box-shadow: 0 9px 24px rgb(0 0 0 / 26%);
+
+  .module-header {
+    margin-bottom: 10px;
+    border-color: rgb(124 223 228 / 32%);
+    color: #b2f2eb;
+    font-weight: 600;
+  }
+
+  .type-temp {
+    --weather-icon-size: clamp(42px, 7vw, 88px);
+
+    align-items: center;
+  }
+
+  .day {
+    padding-right: 8px;
+    text-align: left;
+  }
+
+  .weather-icon {
+    --weather-icon-size: clamp(26px, 3.85vw, 44px);
+
+    padding-right: 0;
+  }
+
+  .max-temp {
+    color: #ffdc9b;
+  }
+
+  .min-temp {
+    padding-left: clamp(6px, 1.3vw, 20px);
+    color: #a9e2ff;
+  }
+
+  :is(.type-temp, .weather-icon) .weathericon {
+    display: inline-grid;
+    place-items: center;
+    width: var(--weather-icon-size);
+    aspect-ratio: 1;
+    vertical-align: middle;
+    background: url("../../assets/profiles/giulia-weather.png") var(--weather-icon-tile) / 300% 300% no-repeat;
+
+    &::before {
+      visibility: var(--weather-icon-glyph, visible);
+    }
+  }
+
+  .weathericon {
+    &.wi-day-sunny {
+      --weather-icon-tile: 0% 0%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &.wi-night-clear {
+      --weather-icon-tile: 50% 0%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is(.wi-day-cloudy, .wi-day-cloudy-high) {
+      --weather-icon-tile: 100% 0%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is(.wi-night-alt-cloudy, .wi-night-cloudy) {
+      --weather-icon-tile: 0% 50%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is(.wi-cloud, .wi-cloudy, .wi-day-sunny-overcast, .wi-night-alt-partly-cloudy) {
+      --weather-icon-tile: 50% 50%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is([class*="-rain"], [class*="-showers"], [class*="-sprinkle"]) {
+      --weather-icon-tile: 100% 50%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is([class*="-storm"], [class*="-thunderstorm"], [class*="-lightning"]) {
+      --weather-icon-tile: 50% 100%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is([class*="-snow"], [class*="-sleet"], [class*="-rain-mix"]):not([class*="-sleet-storm"]) {
+      --weather-icon-tile: 0% 100%;
+      --weather-icon-glyph: hidden;
+    }
+
+    &:is([class*="-fog"], .wi-day-haze) {
+      --weather-icon-tile: 100% 100%;
+      --weather-icon-glyph: hidden;
+    }
+  }
+}

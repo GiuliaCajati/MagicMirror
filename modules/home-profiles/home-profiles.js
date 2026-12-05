@@ -1,4 +1,4 @@
-const homeProfiles = { giulia: "Giulia", dylan: "Dylan" };
+const homeProfiles = { home: "Home", giulia: "Giulia", dylan: "Dylan" };
 const homeProfileStorageKey = "magicmirror.homeProfile";
 
 Module.register("home-profiles", {
