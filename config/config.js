@@ -110,6 +110,10 @@ let config = {
 			}
 		},
 		{
+			module: "home-profiles",
+			position: "bottom_center"
+		},
+		{
 			module: "newsfeed",
 			position: "bottom_bar",
 			config: {

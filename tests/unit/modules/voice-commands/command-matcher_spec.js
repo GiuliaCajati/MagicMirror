@@ -74,6 +74,19 @@ describe("mirror voice commands", () => {
 		expect(matchCommand("start work out", [{ word: "start", conf: 0.69 }])).toBeNull();
 	});
 
+	it.each([
+		["giulia", "julia"],
+		["dylan", "dillon"]
+	])("switches to %s through dictation and the constrained decoder", (profile, homophone) => {
+		const text = `hey magic switch to ${profile}`;
+		const command = { action: "SWITCH_HOME_PROFILE", value: profile };
+		expect(commandGrammar).toContain(text);
+		expect(commandGrammar).toContain(`hey magic switch to ${homophone}`);
+		expect(matchCommand(text)).toEqual(command);
+		expect(interpretUtterance({ dictation: `switch to ${homophone}` }).command).toEqual(command);
+		expect(interpretUtterance({ text, dictation: "switch to [unk]" }).command).toEqual(command);
+	});
+
 	it("includes every action and lets the recognizer report unrelated speech", () => {
 		const phrases = [
 			"open calendar",

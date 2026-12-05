@@ -62,6 +62,8 @@ Temporary Items
 !/modules/workout/**
 !/modules/calendar-panel/
 !/modules/calendar-panel/**
+!/modules/home-profiles/
+!/modules/home-profiles/**
 !/modules/voice-commands/
 !/modules/voice-commands/**
 /modules/voice-commands/.voice-data/

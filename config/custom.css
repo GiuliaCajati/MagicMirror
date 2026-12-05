@@ -172,6 +172,17 @@ header {
   }
 }
 
+@media (min-aspect-ratio: 3 / 4) {
+  body:has(.module.home-profiles) .region.lower.third {
+    top: 54%;
+    box-sizing: border-box;
+  }
+
+  body:has(.module.home-profiles) .region.lower.third .compliments .xlarge {
+    font-size: clamp(21px, 2.5vw, 36px);
+  }
+}
+
 @media (max-width: 700px) {
   :root {
     --font-size: 17px;

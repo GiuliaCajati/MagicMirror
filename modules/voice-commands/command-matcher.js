@@ -23,6 +23,12 @@ const browserTargets = [
 	["OPEN_GOOGLE", ["google"]],
 	["OPEN_CHATGPT", ["chatgpt", "chat gpt", "chat g p t", "chat g p tee"]]
 ];
+const profileSwitchPhrases = new Map([
+	["switch to giulia", "giulia"],
+	["switch to julia", "giulia"],
+	["switch to dylan", "dylan"],
+	["switch to dillon", "dylan"]
+]);
 
 const fixedPhrases = new Map([
 	["START_VIDEO", ["start video", "start the video", "play video", "play the video"]],
@@ -212,6 +218,7 @@ for (const [target, targetActions] of Object.entries(actions)) {
 const spokenCommands = [
 	...commandGrammar.slice(1),
 	...Array.from(fixedPhrases.values()).flat(),
+	...profileSwitchPhrases.keys(),
 	...localOnlyPhrases.keys(),
 	...Array.from(localPhrases.values()).flat().map((phrase) => phrase.replace(/what s /, "what's ").replace(/how s /, "how's ")),
 	...choicePhrases,
@@ -321,6 +328,8 @@ function matchCommand (transcript, words = [], minimumConfidence = MIN_ACTION_CO
 	const simpleVolume = mediaPhrase.replace(/ (?:a little(?: bit)?|a bit)$/, "");
 	const spokenVerb = words.find((entry) => entry.word === phrase.split(" ")[0]);
 	if (spokenVerb && spokenVerb.conf < minimumConfidence) return null;
+	const profile = profileSwitchPhrases.get(phrase);
+	if (profile) return { action: "SWITCH_HOME_PROFILE", value: profile };
 	for (const [action, phrases] of [...fixedPhrases, ...localPhrases]) {
 		if (phrases.includes(phrase)
 			|| (mediaContextActions.has(action) && phrases.includes(mediaPhrase))
@@ -391,7 +400,7 @@ function interpretUtterance ({ text, result, dictation, dictationWords }) {
 
 	// An explicit wake lets the constrained decoder accept a less certain command.
 	const constrained = text ? matchCommand(text, result, 0.65) : null;
-	const fixed = fixedActions.includes(constrained) || localPhrases.has(constrained) || constrained?.action === "PLAY_YOUTUBE_RESULT";
+	const fixed = fixedActions.includes(constrained) || localPhrases.has(constrained) || ["PLAY_YOUTUBE_RESULT", "SWITCH_HOME_PROFILE"].includes(constrained?.action);
 	let command = matchCommand(request);
 	// Treat a bare “search…” as a fallback when the grammar heard a more specific prefix.
 	if (command?.action === "SEARCH_CURRENT_SITE" && matchDictationPrefix(commandRequest(request))?.prefix.toLowerCase() === "search") {

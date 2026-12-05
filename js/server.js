@@ -91,6 +91,7 @@ function Server (configObj) {
 			app.use(ipAccessControl(config.ipWhitelist));
 			app.use(helmet(config.httpHeaders));
 			app.use("/js", express.static(__dirname));
+			app.use("/assets/profiles", express.static(path.join(global.root_path, "assets/profiles")));
 
 			if (config.hideConfigSecrets) {
 				app.get("/config/config.env", (req, res) => {
