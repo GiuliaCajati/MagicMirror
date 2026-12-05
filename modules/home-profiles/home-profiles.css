@@ -59,12 +59,7 @@ body:has(.home-profile-picker option[value="giulia"]:checked) {
     align-items: start;
     column-gap: clamp(12px, 4.5vw, 64px);
     max-width: 1120px;
-    padding: clamp(12px, 2.6vw, 34px);
-    border-radius: clamp(16px, 2.4vw, 30px);
-    background: radial-gradient(ellipse at top right, rgb(38 134 140 / 25%), transparent 60%), rgb(8 25 36 / 92%);
-    box-shadow:
-      inset 0 1px rgb(179 238 231 / 19%),
-      0 16px 42px rgb(0 0 0 / 27%);
+    padding-inline: clamp(4px, 0.9vw, 12px);
     transform: translateX(-50%);
 
     > .container {
@@ -203,6 +198,10 @@ body:has(.home-profile-picker option[value="giulia"]:checked) {
     border: 0;
     background: none;
     box-shadow: none;
+
+    .workout-timer-button {
+      border-radius: 999px;
+    }
   }
 
   .region.top.right > .container > .module.weather + .module.weather > .module-header {
@@ -402,10 +401,6 @@ body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
 
 @media (min-aspect-ratio: 1 / 1) {
   body:has(.home-profile-picker option[value="giulia"]:checked) {
-    .region.top.bar {
-      padding-block: clamp(14px, 2.3vh, 22px);
-    }
-
     .region.top.right > .workout-timer-card {
       margin-bottom: 12px;
     }

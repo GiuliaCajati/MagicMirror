@@ -46,6 +46,12 @@ body:has(.home-profile-picker option[value="giulia"]:checked) {
   --home-profile-shade: linear-gradient(180deg, rgb(3 5 6 / 33%) 0% 38%, rgb(3 5 6 / 8%) 68% 85%, rgb(3 5 6 / 45%) 100%);
 }
 
+@media (min-aspect-ratio: 1 / 1) {
+  body:has(.home-profile-picker option[value="giulia"]:checked) {
+    --home-profile-shade: linear-gradient(180deg, rgb(3 5 6 / 68%), rgb(3 5 6 / 56%) 28%, rgb(3 5 6 / 38%) 43%, rgb(3 5 6 / 13%) 57% 84%, rgb(3 5 6 / 45%));
+  }
+}
+
 body:has(.home-profile-picker option[value="dylan"]:checked) {
   --home-profile-artwork: url("../assets/profiles/dylan-crane.png");
   --home-profile-art-position: 60% center;
