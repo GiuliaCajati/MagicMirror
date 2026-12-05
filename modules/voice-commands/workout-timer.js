@@ -38,7 +38,8 @@ window.WorkoutTimer = class WorkoutTimer {
 				this.start();
 			}
 		});
-		document.body.append(card);
+		const weatherRegion = document.querySelector(".region.top.right");
+		(weatherRegion ?? document.body).prepend(card);
 	}
 
 	static formatTime (milliseconds) {

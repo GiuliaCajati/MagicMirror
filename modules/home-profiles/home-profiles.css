@@ -47,45 +47,210 @@ body:has(#calendar-panel, .workout-overlay) .module.home-profiles {
   cursor: pointer;
 }
 
-body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
-  box-sizing: border-box;
-  padding: clamp(10px, 1.35vw, 20px);
-  margin-bottom: clamp(14px, 1.5vh, 28px);
-  border: 1px solid rgb(124 223 228 / 34%);
-  border-radius: 18px;
-  background: radial-gradient(ellipse at top right, rgb(43 164 170 / 34%), transparent 72%), rgb(9 24 39 / 92%);
-  box-shadow: 0 9px 24px rgb(0 0 0 / 26%);
+body:has(.home-profile-picker option[value="giulia"]:checked) {
+  --giulia-accent: #b3eee7;
+  --giulia-warm: #ffdc9b;
 
-  .module-header {
-    margin-bottom: 10px;
-    border-color: rgb(124 223 228 / 32%);
-    color: #b2f2eb;
-    font-weight: 600;
+  .region.top.bar {
+    left: 50%;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    column-gap: clamp(12px, 4.5vw, 64px);
+    max-width: 1120px;
+    padding: clamp(12px, 2.6vw, 34px);
+    border-radius: clamp(16px, 2.4vw, 30px);
+    background: radial-gradient(ellipse at top right, rgb(38 134 140 / 25%), transparent 60%), rgb(8 25 36 / 92%);
+    box-shadow:
+      inset 0 1px rgb(179 238 231 / 19%),
+      0 16px 42px rgb(0 0 0 / 27%);
+    transform: translateX(-50%);
+
+    > .container {
+      grid-column: 1 / -1;
+
+      > .module.workout {
+        display: none;
+      }
+
+      > .module.updatenotification {
+        margin-bottom: 0;
+
+        &:has(.module-content > div) {
+          margin-bottom: 12px;
+        }
+      }
+    }
+
+    > :is(.region.top.left, .region.top.right) {
+      position: static;
+      width: auto;
+      min-width: 0;
+      text-align: left;
+    }
+
+    > .region.top.left > .container:not(.hidden) {
+      display: flex;
+    }
+
+    .module-header {
+      margin-bottom: 8px;
+      padding-bottom: 0;
+      border-bottom: 0;
+      color: var(--giulia-accent);
+      font-weight: 600;
+    }
+  }
+
+  .module.clock {
+    margin-bottom: clamp(18px, 2.7vw, 32px);
+
+    .date {
+      display: none;
+    }
+
+    .time {
+      color: #ffe9c9;
+      font-size: clamp(36px, 8.3vw, 104px);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 0.98;
+      letter-spacing: -0.045em;
+      white-space: nowrap;
+    }
+
+    .clock-hour-digital {
+      color: #fff0d8;
+    }
+
+    .clock-minute-digital {
+      color: var(--giulia-accent);
+    }
+
+    .clock-second-digital {
+      display: inline-block;
+      margin: 0.18em 0 0 0.36em;
+      padding: 0.18em 0.34em;
+      border-radius: 6px;
+      background: rgb(128 216 214 / 12%);
+      color: var(--giulia-accent);
+      font-size: clamp(12px, 2.2vw, 26px);
+      line-height: 1;
+      letter-spacing: 0;
+      vertical-align: top;
+    }
+  }
+
+  .module.home-calendar-summary {
+    max-width: none;
+    margin-bottom: 12px;
+
+    .event-wrapper {
+      border-left: 0;
+    }
+
+    .event-wrapper > td {
+      padding-block: 8px;
+    }
+
+    .event-wrapper + .event-wrapper > td {
+      border-top: 1px solid rgb(179 238 231 / 13%);
+    }
+
+    .symbol {
+      display: table-cell;
+      width: 1%;
+      padding-right: 4px;
+      color: var(--giulia-accent);
+      text-align: left;
+    }
+
+    .title {
+      padding-inline: 4px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    .time {
+      width: 1%;
+      min-width: 0;
+      padding-left: 8px;
+      color: #bcd2d6;
+      white-space: nowrap;
+    }
+
+    .today :is(.symbol, .time) {
+      color: var(--giulia-warm);
+    }
+  }
+
+  .module.calendar-panel-module {
+    margin-bottom: 0;
+  }
+
+  .calendar-open-button {
+    border-color: rgb(179 238 231 / 26%);
+    background: rgb(124 223 228 / 10%);
+    color: var(--giulia-accent);
+  }
+
+  .region.top.right > .workout-timer-card {
+    position: static;
+    width: min(100%, 230px);
+    margin: 0 0 clamp(16px, 2vw, 24px) auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .region.top.right > .container > .module.weather + .module.weather > .module-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
+  margin-bottom: 0;
+
+  & + .module.weather {
+    margin-top: clamp(10px, 1.8vw, 20px);
   }
 
   .type-temp {
-    --weather-icon-size: clamp(42px, 7vw, 88px);
+    --weather-icon-size: clamp(34px, 6vw, 68px);
 
     align-items: center;
+    justify-content: flex-start;
+    font-size: clamp(32px, 5.1vw, 59px);
+  }
+
+  .module-content > .medium {
+    font-size: clamp(13px, 1.65vw, 19px);
   }
 
   .day {
-    padding-right: 8px;
+    padding-right: clamp(4px, 1vw, 10px);
     text-align: left;
   }
 
   .weather-icon {
-    --weather-icon-size: clamp(26px, 3.85vw, 44px);
+    --weather-icon-size: clamp(20px, 3.65vw, 42px);
 
     padding-right: 0;
   }
 
   .max-temp {
-    color: #ffdc9b;
+    color: var(--giulia-warm);
   }
 
   .min-temp {
-    padding-left: clamp(6px, 1.3vw, 20px);
+    padding-left: clamp(4px, 1.3vw, 20px);
     color: #a9e2ff;
   }
 
@@ -147,5 +312,44 @@ body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
       --weather-icon-tile: 100% 100%;
       --weather-icon-glyph: hidden;
     }
+  }
+}
+
+@media (min-width: 700px) {
+  body:has(.home-profile-picker option[value="giulia"]:checked) .region.top.right .module.weather + .module.weather {
+    table {
+      display: block;
+    }
+
+    tbody {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 4px;
+    }
+
+    tr {
+      display: grid;
+      justify-items: center;
+      gap: 2px;
+    }
+
+    :is(.day, .max-temp, .min-temp) {
+      padding: 0;
+      font-size: clamp(12px, 1.6vw, 18px);
+      line-height: 1.2;
+      text-align: center;
+    }
+
+    .day {
+      color: var(--giulia-accent);
+      font-weight: 600;
+    }
+  }
+}
+
+@media (min-aspect-ratio: 3 / 4) {
+  body:has(.home-profile-picker option[value="giulia"]:checked) .region.lower.third {
+    top: 66%;
   }
 }
