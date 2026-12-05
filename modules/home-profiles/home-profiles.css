@@ -213,6 +213,10 @@ body:has(.home-profile-picker option[value="giulia"]:checked) {
     overflow: hidden;
     clip-path: inset(50%);
   }
+
+  .region.lower.third {
+    box-sizing: border-box;
+  }
 }
 
 body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
@@ -315,7 +319,7 @@ body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
   }
 }
 
-@media (min-width: 700px) {
+@media (min-width: 700px), (max-width: 560px) {
   body:has(.home-profile-picker option[value="giulia"]:checked) .region.top.right .module.weather + .module.weather {
     table {
       display: block;
@@ -348,8 +352,80 @@ body:has(.home-profile-picker option[value="giulia"]:checked) .module.weather {
   }
 }
 
+@media (max-width: 560px) {
+  body:has(.home-profile-picker option[value="giulia"]:checked) {
+    .region.top.bar {
+      grid-template-areas: "notice notice" "clock timer" "schedule schedule" "calendar calendar" "weather weather";
+
+      > .container {
+        grid-area: notice;
+      }
+
+      > :is(.region.top.left, .region.top.right),
+      > .region.top.left > .container:not(.hidden) {
+        display: contents;
+      }
+
+      .module.clock {
+        grid-area: clock;
+      }
+
+      .module.home-calendar-summary {
+        grid-area: schedule;
+      }
+
+      .module.calendar-panel-module {
+        grid-area: calendar;
+        margin-bottom: 16px;
+      }
+
+      .workout-timer-card {
+        grid-area: timer;
+      }
+
+      > .region.top.right > .container {
+        grid-area: weather;
+      }
+    }
+
+    .region.lower.third .compliments .xlarge {
+      font-size: clamp(23px, 7vw, 36px);
+    }
+  }
+}
+
 @media (min-aspect-ratio: 3 / 4) {
   body:has(.home-profile-picker option[value="giulia"]:checked) .region.lower.third {
     top: 66%;
+  }
+}
+
+@media (min-aspect-ratio: 1 / 1) {
+  body:has(.home-profile-picker option[value="giulia"]:checked) {
+    .region.top.bar {
+      padding-block: clamp(14px, 2.3vh, 22px);
+    }
+
+    .region.top.right > .workout-timer-card {
+      margin-bottom: 12px;
+    }
+
+    .module.weather .type-temp {
+      --weather-icon-size: clamp(32px, 6vh, 53px);
+
+      font-size: clamp(30px, 6vh, 52px);
+    }
+
+    .module.weather .weather-icon {
+      --weather-icon-size: clamp(24px, 4.6vh, 36px);
+    }
+
+    .module.weather + .module.weather {
+      margin-top: 11px;
+    }
+
+    .region.lower.third {
+      top: 71%;
+    }
   }
 }
