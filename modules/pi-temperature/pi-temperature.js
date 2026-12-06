@@ -40,10 +40,10 @@ Module.register("pi-temperature", {
 			message = "Just warming up";
 		} else if (this.temperature < 75) {
 			emoji = "🥵";
-			message = "Who turned up the heat?";
+			message = "Who turned up the heat? Monitor your Pi!";
 		} else {
 			emoji = "🔥";
-			message = "I said MagicMirror, not air fryer!";
+			message = "I said MagicMirror, not air fryer! SHUT IT DOWN!";
 		}
 
 		const fahrenheit = (this.temperature * 9) / 5 + 32;
