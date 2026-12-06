@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import display from "../../../../modules/voice-commands/display-idle";
 
-const { checkDisplay, createDisplayPower, DisplayIdle, displaySettings } = display;
+const { checkDisplay, createDisplayPower, DisplayIdle, displaySettings, restoreDisplayRotation } = display;
 
 describe("display idle timer", () => {
 	beforeEach(() => vi.useFakeTimers());
@@ -163,6 +163,34 @@ describe("Wayland display standby", () => {
 			["--json"]
 		]);
 		expect(run.mock.calls[2][2]).toMatchObject({ env, timeout: 3000 });
+	});
+
+	it("restores portrait rotation when already on and after verifying HDMI wake", async () => {
+		let mode = "on";
+		const run = vi.fn((command, args) => {
+			if (command === "wlr-randr") return { stdout: "" };
+			if (args.length === 1) return result([output("HDMI-A-1", mode)]);
+			mode = args[1].slice(2);
+			return result({ errors: [] });
+		});
+		const restoreRotation = (output) => restoreDisplayRotation({ output, transform: "90", env, run });
+		const setPower = createDisplayPower({ env, run, restoreRotation });
+		await setPower(true);
+		await setPower(false);
+		await setPower(true);
+		const rotate = ["wlr-randr", ["--output", "HDMI-A-1", "--transform", "90"]];
+		expect(run.mock.calls.map(([command, args]) => [command, args])).toEqual([
+			["wlopm", ["--json"]],
+			rotate,
+			["wlopm", ["--json"]],
+			["wlopm", ["--json", "--off", "HDMI-A-1"]],
+			["wlopm", ["--json"]],
+			["wlopm", ["--json"]],
+			["wlopm", ["--json", "--on", "HDMI-A-1"]],
+			["wlopm", ["--json"]],
+			rotate
+		]);
+		expect(run.mock.calls[8][2]).toMatchObject({ env, timeout: 3000 });
 	});
 
 	it("detects an operation error even when wlopm exits successfully", async () => {

@@ -42,7 +42,10 @@ let config = {
 			module: "alert",
 		},
 		{
-			module: "voice-commands"
+			module: "voice-commands",
+			config: {
+				displayRotation: { output: "HDMI-A-1", transform: "90" }
+			}
 		},
 		{
 			module: "workout",

@@ -47,18 +47,37 @@ async function checkDisplay ({ output, env = process.env, run = runFile } = {}) 
 	return { output: target.output, on: mode === "on" };
 }
 
-function createDisplayPower ({ output, env = process.env, run = runFile } = {}) {
+async function restoreDisplayRotation ({ output, transform, env = process.env, run = runFile }) {
+	const desktop = browserEnvironment(env);
+	if (!desktop.WAYLAND_DISPLAY) return;
+	if (!/^HDMI-[\w-]+$/.test(output ?? "") || !["normal", "90", "180", "270"].includes(transform)) {
+		throw new Error("Set displayRotation to an exact HDMI output and a transform of normal, 90, 180, or 270.");
+	}
+	try {
+		await run("wlr-randr", ["--output", output, "--transform", transform], {
+			env: desktop, timeout: 3000, killSignal: "SIGKILL", maxBuffer: 32 * 1024
+		});
+	} catch (error) {
+		if (error.code === "ENOENT") throw new Error("Install wlr-randr on the Pi to restore display rotation.");
+		const detail = error.stderr?.trim() || (error.killed ? "operation timed out" : error.message);
+		throw new Error(`wlr-randr failed for ${output}. ${detail}`);
+	}
+}
+
+function createDisplayPower ({ output, env = process.env, run = runFile, restoreRotation } = {}) {
 	let target = output;
 	return async (on) => {
 		const status = await checkDisplay({ output: target, env, run });
 		target = status.output;
-		if (status.on === on) return;
-		const mode = on ? "on" : "off";
-		const changed = await wlopm([`--${mode}`, target], env, run);
-		if (!Array.isArray(changed?.errors)) throw new Error("wlopm did not confirm a display power change.");
-		if (changed.errors.length) throw new Error(`wlopm could not set ${target} ${mode}. ${changed.errors[0]?.error ?? ""}`.trim());
-		const verified = await checkDisplay({ output: target, env, run });
-		if (verified.on !== on) throw new Error(`Wayland did not report ${target} ${mode}.`);
+		if (status.on !== on) {
+			const mode = on ? "on" : "off";
+			const changed = await wlopm([`--${mode}`, target], env, run);
+			if (!Array.isArray(changed?.errors)) throw new Error("wlopm did not confirm a display power change.");
+			if (changed.errors.length) throw new Error(`wlopm could not set ${target} ${mode}. ${changed.errors[0]?.error ?? ""}`.trim());
+			const verified = await checkDisplay({ output: target, env, run });
+			if (verified.on !== on) throw new Error(`Wayland did not report ${target} ${mode}.`);
+		}
+		if (on) await restoreRotation?.(target);
 	};
 }
 
@@ -74,7 +93,7 @@ class DisplayIdle {
 	#idleGeneration = 0;
 	#lastError;
 
-	constructor ({ idleSeconds = defaultIdleSeconds, output, env, setPower = createDisplayPower({ output, env }), beforeStandby, onState = () => {}, onError = () => {} } = {}) {
+	constructor ({ idleSeconds = defaultIdleSeconds, output, env, restoreRotation, setPower = createDisplayPower({ output, env, restoreRotation }), beforeStandby, onState = () => {}, onError = () => {} } = {}) {
 		this.idleMs = idleSeconds * 1000;
 		this.setPower = setPower;
 		this.beforeStandby = beforeStandby;
@@ -178,4 +197,4 @@ class DisplayIdle {
 	}
 }
 
-module.exports = { checkDisplay, createDisplayPower, DisplayIdle, displaySettings };
+module.exports = { checkDisplay, createDisplayPower, DisplayIdle, displaySettings, restoreDisplayRotation };

@@ -232,6 +232,21 @@ describe("voice command services", () => {
 		expect(calendar.add).toHaveBeenCalledOnce();
 	});
 
+	it("restores the configured HDMI rotation at startup without waiting for the microphone or standby", async () => {
+		const rotation = { output: "HDMI-A-1", transform: "90" };
+		vi.stubGlobal("config", { modules: [{ module: "voice-commands", config: { displayRotation: rotation } }] });
+		const restoreDisplayRotation = vi.fn().mockResolvedValue(undefined);
+		const helper = setupHelper({ platform: "linux", env: { MM_DISPLAY_IDLE_SECONDS: "0" } }, {
+			"./display-idle.js": { ...Display, restoreDisplayRotation },
+			"node:fs": { existsSync: () => false },
+			logger: { warn: vi.fn() }
+		});
+		await helper.start();
+		await helper.restoreDisplayRotation("HDMI-A-2");
+		expect(restoreDisplayRotation).toHaveBeenCalledExactlyOnceWith(rotation);
+		expect(helper.listening).toBe(false);
+	});
+
 	it("wakes on the wake phrase and opens the calendar from the same sentence", async () => {
 		const { helper, power, motion } = setupDisplay();
 		helper.setListening(true);

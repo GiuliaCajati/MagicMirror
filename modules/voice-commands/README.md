@@ -56,13 +56,15 @@ Alternate **Hey Magic, open calendar** and **Hey Magic, close calendar**. Recogn
 
 MagicMirror puts the HDMI display into Wayland standby after five minutes of inactivity. **Hey Magic** wakes it, and a command in the same sentence still runs. The idle timer waits while a workout, video, or browser call is active. Dot call detection uses the state of local Chromium microphone or camera streams reported by PipeWire. The monitor reads stream metadata. [Wayland output power](https://manpages.debian.org/trixie/wlopm/wlopm.1.en.html) · [PipeWire state](https://docs.pipewire.org/page_man_pw-dump_1.html)
 
+The `voice-commands` module’s `displayRotation` setting in `config/config.js` applies the mirror’s 90° rotation to `HDMI-A-1` when MagicMirror starts and after it wakes the display. The labwc autostart command still sets the desktop orientation at login.
+
 Run this on the Pi as the mirror user with its Wayland desktop running.
 
 ```sh
 cd ~/MagicMirror
 git pull --ff-only origin main
 sudo apt-get --error-on=any update
-sudo apt-get --no-remove install wlopm pipewire-bin
+sudo apt-get --no-remove install wlopm wlr-randr pipewire-bin
 wlopm
 pw-dump >/dev/null
 sudo raspi-config nonint get_blanking

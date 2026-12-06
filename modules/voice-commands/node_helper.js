@@ -16,7 +16,7 @@ const { youtubePanel } = require("../workout/youtube-panel.js");
 const { normalizeEvents } = require("../calendar-panel/calendar-utils.js");
 const { calendarAnswer, calendarDayRequest, calendarEditingConfigured, editEvent, resolveCalendarDay } = require("../calendar-panel/calendar-voice.js");
 const { durationLabel, timerDuration, weatherAnswer } = require("./mirror-answers.js");
-const { DisplayIdle, displaySettings } = require("./display-idle.js");
+const { DisplayIdle, displaySettings, restoreDisplayRotation } = require("./display-idle.js");
 const { readBrowserCall } = require("./display-call.js");
 const { createMotionWake } = require("./motion-wake.js");
 
@@ -65,10 +65,23 @@ function volumeReply (action, state) {
 }
 
 module.exports = NodeHelper.create({
-	start () {
+	async start () {
 		this.listening = false;
 		this.stopping = false;
 		if (process.platform !== "linux") return;
+		const rotation = global.config?.modules?.find(({ module, disabled }) => module === "voice-commands" && !disabled)?.config?.displayRotation;
+		if (rotation) {
+			this.restoreDisplayRotation = async (output = rotation.output) => {
+				if (output !== rotation.output) return;
+				try {
+					await restoreDisplayRotation(rotation);
+				} catch (error) {
+					Log.warn(`Mirror display rotation: ${error.message}`);
+				}
+			};
+			await this.restoreDisplayRotation();
+		}
+		if (this.stopping) return;
 		if (!existsSync(python) || !existsSync(join(model, "am", "final.mdl"))) {
 			Log.warn("Voice commands need setup. Run bash modules/voice-commands/setup.sh on the mirror.");
 			return;
@@ -922,6 +935,7 @@ module.exports = NodeHelper.create({
 		});
 		this.displayIdle = new DisplayIdle({
 			...settings,
+			restoreRotation: this.restoreDisplayRotation,
 			beforeStandby: refreshMedia,
 			onState: (asleep) => {
 				if (asleep) this.motionWake.start();
