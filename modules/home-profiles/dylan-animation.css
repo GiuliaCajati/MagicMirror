@@ -1,0 +1,329 @@
+.dylan-animation {
+  --dylan-loop: 18s infinite ease-in-out;
+
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:has(.home-profiles:not(.hidden) .home-profile-picker option[value="dylan"]:checked):has(> .dylan-animation.is-ready):not(:has(#calendar-panel, .workout-overlay)) {
+    --home-profile-artwork: none;
+    --home-profile-shade: linear-gradient(180deg, rgb(3 5 6 / 60%) 0% 20%, rgb(3 5 6 / 32%) 39%, rgb(3 5 6 / 12%) 54% 87%, rgb(3 5 6 / 52%) 100%);
+
+    isolation: isolate;
+
+    > .dylan-animation {
+      display: block;
+    }
+
+    .region.lower.third {
+      top: 48%;
+      left: 0;
+      box-sizing: border-box;
+      width: min(24vw, 320px);
+      padding-inline: 0;
+      text-align: left;
+
+      .module.compliments .xlarge {
+        font-size: clamp(16px, 2.6vw, 32px);
+        line-height: 1.15;
+      }
+    }
+
+    .module.home-profiles {
+      text-align: left;
+    }
+  }
+}
+
+.dylan-stage {
+  --dylan-width: max(100vw, 100vh * 941 / 1671);
+
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: var(--dylan-width);
+  height: calc(var(--dylan-width) * 1671 / 941);
+  container-type: size;
+  transform: translateX(-50%);
+
+  > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* Keep the crane and landing area in view in a wider preview. */
+@media (min-aspect-ratio: 3 / 4) {
+  .dylan-stage {
+    --dylan-width: min(100vw, 100vh * 941 / 1671);
+  }
+}
+
+.dylan-person,
+.dylan-flowers,
+.dylan-balloon {
+  position: absolute;
+  inset: 0;
+}
+
+.dylan-sprite {
+  position: absolute;
+  aspect-ratio: 1;
+  background: var(--dylan-sprites) var(--dylan-tile) / 200% 200% no-repeat;
+}
+
+.dylan-sling::before,
+.dylan-sling::after {
+  border-inline: 1px solid #a18b70;
+  background: #3d3029;
+}
+
+.dylan-cable {
+  position: absolute;
+  top: 17.9cqh;
+  left: 48.65cqw;
+  width: max(2px, 0.55cqw);
+  height: 45.1cqh;
+  background: linear-gradient(90deg, #514139, #b6a188 35% 62%, #514139);
+  transform-origin: center top;
+  animation: dylan-cable var(--dylan-loop);
+}
+
+.dylan-shadow {
+  position: absolute;
+  top: 90.5cqh;
+  left: 62cqw;
+  width: 17cqw;
+  height: 1.6cqh;
+  background: radial-gradient(ellipse, rgb(56 39 31 / 52%), transparent 70%);
+  animation: dylan-shadow var(--dylan-loop);
+}
+
+.dylan-person {
+  animation: dylan-person var(--dylan-loop);
+
+  .dylan-sprite {
+    top: 66.6cqh;
+    left: 54cqw;
+    width: 39cqw;
+    filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
+  }
+}
+
+.dylan-lift-pose {
+  --dylan-tile: 0% 0%;
+
+  animation: dylan-lift-pose var(--dylan-loop);
+}
+
+.dylan-return-pose {
+  --dylan-tile: 100% 0%;
+
+  animation: dylan-return-pose var(--dylan-loop);
+}
+
+.dylan-flowers {
+  animation: dylan-flowers var(--dylan-loop);
+}
+
+.dylan-sling {
+  position: absolute;
+  top: 62.9cqh;
+  left: 48.65cqw;
+  width: 1px;
+  height: 6.4cqh;
+
+  &::before,
+  &::after {
+    position: absolute;
+    width: max(1px, 0.26cqw);
+    height: 100%;
+    content: "";
+    transform-origin: center top;
+  }
+
+  &::before {
+    transform: rotate(35deg);
+  }
+
+  &::after {
+    transform: rotate(-35deg);
+  }
+}
+
+.dylan-bouquet {
+  --dylan-tile: 0% 100%;
+
+  top: 64cqh;
+  left: 29.7cqw;
+  width: 37cqw;
+}
+
+.dylan-balloon {
+  animation: dylan-balloon var(--dylan-loop);
+}
+
+.dylan-balloon-art {
+  --dylan-tile: 100% 100%;
+
+  top: 52.7cqh;
+  left: 57.7cqw;
+  width: 22cqw;
+}
+
+.dylan-string {
+  position: absolute;
+  top: 62.4cqh;
+  left: 68.4cqw;
+  width: 1.6cqw;
+  height: 5.35cqh;
+  border-inline-start: max(1px, 0.22cqw) solid #cab095;
+  border-radius: 60% 0 0 30%;
+  transform: rotate(18deg);
+  transform-origin: top left;
+}
+
+/* Lift, meet the bouquet, release the balloon, then lower the bouquet and figure together. */
+@keyframes dylan-person {
+  0%,
+  12%,
+  96%,
+  100% {
+    transform: translate(0, 0);
+  }
+
+  40%,
+  54% {
+    transform: translate(-4cqw, -18cqh);
+  }
+
+  78%,
+  86% {
+    transform: translate(-4cqw, 4.3cqh);
+  }
+}
+
+@keyframes dylan-lift-pose {
+  0%,
+  45%,
+  94%,
+  100% {
+    opacity: 1;
+  }
+
+  51%,
+  86% {
+    opacity: 0;
+  }
+}
+
+@keyframes dylan-return-pose {
+  0%,
+  45%,
+  94%,
+  100% {
+    opacity: 0;
+  }
+
+  51%,
+  86% {
+    opacity: 1;
+  }
+}
+
+@keyframes dylan-balloon {
+  0%,
+  12%,
+  98%,
+  100% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+
+  40%,
+  48% {
+    opacity: 1;
+    transform: translate(-4cqw, -18cqh);
+  }
+
+  68% {
+    opacity: 1;
+    transform: translate(-15cqw, -43cqh);
+  }
+
+  78% {
+    opacity: 0;
+    transform: translate(-22cqw, -61cqh);
+  }
+
+  87% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes dylan-flowers {
+  0%,
+  25%,
+  96%,
+  100% {
+    transform: translateY(0);
+  }
+
+  48%,
+  54% {
+    transform: translateY(-18cqh);
+  }
+
+  78%,
+  86% {
+    transform: translateY(2.5cqh);
+  }
+}
+
+@keyframes dylan-cable {
+  0%,
+  25%,
+  96%,
+  100% {
+    transform: translateX(-50%) scaleY(1);
+  }
+
+  48%,
+  54% {
+    transform: translateX(-50%) scaleY(0.601);
+  }
+
+  78%,
+  86% {
+    transform: translateX(-50%) scaleY(1.055);
+  }
+}
+
+@keyframes dylan-shadow {
+  0%,
+  12%,
+  96%,
+  100% {
+    opacity: 0.65;
+    transform: none;
+  }
+
+  40%,
+  54% {
+    opacity: 0.15;
+    transform: translateX(-4cqw) scale(0.75);
+  }
+
+  78%,
+  86% {
+    opacity: 0.9;
+    transform: translate(-4cqw, 1.8cqh) scale(0.9);
+  }
+}
