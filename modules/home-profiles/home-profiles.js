@@ -65,31 +65,61 @@ Module.register("home-profiles", {
 			<div class="dylan-stage">
 				<div class="dylan-cable"></div>
 				<div class="dylan-shadow"></div>
+				<div class="dylan-cereal">
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+					<div class="dylan-sprite dylan-cereal-ring"></div>
+				</div>
+				<div class="dylan-worker">
+					<div class="dylan-sprite dylan-operate-pose"></div>
+					<div class="dylan-sprite dylan-walk-pose"></div>
+				</div>
 				<div class="dylan-person">
 					<div class="dylan-sprite dylan-lift-pose"></div>
-					<div class="dylan-sprite dylan-return-pose"></div>
 				</div>
 				<div class="dylan-flowers">
 					<div class="dylan-sling"></div>
 					<div class="dylan-sprite dylan-bouquet"></div>
+					<div class="dylan-sprite dylan-carry-pose"></div>
 				</div>
 				<div class="dylan-balloon">
 					<div class="dylan-sprite dylan-balloon-art"></div>
 					<div class="dylan-string"></div>
 				</div>
+				<div class="dylan-sprite dylan-kiss-pose"></div>
+				<div class="dylan-zeke">
+					<div class="dylan-sprite dylan-zeke-rest"></div>
+					<div class="dylan-sprite dylan-zeke-run"></div>
+					<div class="dylan-sprite dylan-zeke-eat"></div>
+				</div>
 			</div>`;
 		const stage = artwork.firstElementChild;
+		const assetDirectory = new URL("assets/profiles/", document.baseURI);
 		const scene = new Image();
 		scene.alt = "";
-		scene.src = new URL("assets/profiles/dylan-animation-scene.png", document.baseURI).href;
+		scene.src = new URL("dylan-landing-scene.png", assetDirectory).href;
 		stage.prepend(scene);
-		const sprites = new Image();
-		sprites.src = new URL("assets/profiles/dylan-animation-sprites.png", document.baseURI).href;
-		stage.style.setProperty("--dylan-sprites", `url("${sprites.src}")`);
+		const spriteLoads = [
+			["--dylan-sprites", "dylan-animation-sprites.png"],
+			["--dylan-people", "dylan-landing-poses.png"],
+			["--dylan-dog", "dylan-zeke-poses.png"]
+		].map(([property, filename]) => {
+			const sprites = new Image();
+			sprites.src = new URL(filename, assetDirectory).href;
+			stage.style.setProperty(property, `url("${sprites.src}")`);
+			return sprites.decode();
+		});
 		this.dylanAnimation = artwork;
 		document.body.append(artwork);
 
-		Promise.all([scene.decode(), sprites.decode()]).then(() => {
+		Promise.all([scene.decode(), ...spriteLoads]).then(() => {
 			artwork.classList.add("is-ready");
 		}).catch((error) => {
 			artwork.remove();
