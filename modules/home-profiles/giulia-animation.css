@@ -62,7 +62,7 @@
   --giulia-rise: min(17cqh, 17vh);
   --giulia-pop-x: calc(var(--giulia-bubble-left) + var(--giulia-bubble-width) / 2 + var(--giulia-glide));
   --giulia-pop-y: calc(var(--giulia-bubble-top) + var(--giulia-bubble-height) / 2 - var(--giulia-rise));
-  --giulia-boat-width: min(41cqw, 62vh);
+  --giulia-boat-width: min(24cqw, 42vh);
   --giulia-boat-left: calc(64cqw - var(--giulia-boat-width) / 2);
   --giulia-boat-top: calc(93cqh - 0.46 * var(--giulia-boat-width));
 
@@ -204,6 +204,8 @@
 
 .giulia-wake,
 .giulia-rowboat {
+  --giulia-boat-distant: translate(3cqw, -0.55cqh) rotate(-3deg) scale(0.6);
+
   position: absolute;
   left: var(--giulia-boat-left);
   width: var(--giulia-boat-width);
@@ -223,7 +225,7 @@
   top: var(--giulia-boat-top);
   aspect-ratio: 1050 / 537;
   background: var(--giulia-boat-image) center / contain no-repeat;
-  transform: translate(3cqw, -0.55cqh) rotate(-3deg) scale(0.34);
+  transform: var(--giulia-boat-distant);
   transform-origin: 50% 90%;
   animation: giulia-rowboat var(--giulia-playback);
 }
@@ -245,15 +247,15 @@
 .giulia-seated {
   --giulia-passenger-tile: 100% 100%;
 
-  top: -18%;
-  left: 10%;
-  width: 59%;
+  top: -8%;
+  left: 12%;
+  width: 54%;
   opacity: 0;
   animation: giulia-seated var(--giulia-playback);
 }
 
 .giulia-drop {
-  --giulia-fall-size: calc(0.34 * var(--giulia-boat-width));
+  --giulia-fall-size: calc(0.3 * var(--giulia-boat-width));
   --giulia-seat-x: calc(var(--giulia-boat-left) + var(--giulia-seat) * var(--giulia-boat-width));
   --giulia-seat-y: calc(var(--giulia-boat-top) + 0.32 * var(--giulia-boat-width));
   --giulia-start-x: calc(var(--giulia-pop-x) + var(--giulia-from-x) - var(--giulia-seat-x));
@@ -282,7 +284,7 @@
 
 .giulia-drop-dylan {
   --giulia-passenger-tile: 100% 0%;
-  --giulia-seat: 0.51;
+  --giulia-seat: 0.5;
   --giulia-from-x: 4.6cqw;
   --giulia-tilt: 13deg;
   --giulia-drop-delay: 0.16s;
@@ -291,12 +293,17 @@
 .giulia-drop-zeke {
   --giulia-passenger-tile: 0% 100%;
   --giulia-seat: 0.41;
-  --giulia-fall-size: calc(0.28 * var(--giulia-boat-width));
+  --giulia-fall-size: calc(0.24 * var(--giulia-boat-width));
   --giulia-passenger-bottom: calc(-0.16 * var(--giulia-fall-size));
   --giulia-from-x: 0.1cqw;
   --giulia-from-y: 4.1cqh;
   --giulia-tilt: 15deg;
   --giulia-drop-delay: 0.56s;
+
+  > .giulia-boat-passengers {
+    /* Keep the edge of the pose above Zeke out of his tile. */
+    clip-path: inset(12% 0 0);
+  }
 }
 
 @keyframes giulia-voyage {
@@ -379,7 +386,7 @@
   5%,
   96%,
   100% {
-    transform: translate(3cqw, -0.55cqh) rotate(-3deg) scale(0.34);
+    transform: var(--giulia-boat-distant);
   }
 
   42%,

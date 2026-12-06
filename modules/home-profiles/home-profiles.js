@@ -106,8 +106,8 @@ Module.register("home-profiles", {
 
 		this.mountArtwork("giulia", artwork, "giulia-harbor-animation.png", [
 			["--giulia-original", "camogli-harbor.png"],
-			["--giulia-boat-image", "giulia-rowboat.png"],
-			["--giulia-passenger-image", "giulia-boat-passengers.png"]
+			["--giulia-boat-image", "giulia-rowboat-van-gogh.png"],
+			["--giulia-passenger-image", "giulia-boat-passengers-color.png"]
 		]);
 	},
 
