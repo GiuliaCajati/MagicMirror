@@ -38,6 +38,7 @@ Module.register("home-profiles", {
 	notificationReceived (notification, profile) {
 		if (notification === "DOM_OBJECTS_CREATED") this.publishProfile();
 		else if (notification === "SWITCH_HOME_PROFILE") this.switchProfile(profile);
+		else if (notification === "CALENDAR_PANEL_OPEN" || notification === "WORKOUT_PANEL_OPEN") this.dylanAnimation?.classList.remove("is-playing");
 	},
 
 	switchProfile (profile) {
@@ -53,17 +54,17 @@ Module.register("home-profiles", {
 	},
 
 	publishProfile () {
-		if (this.activeProfile === "dylan" && !this.dylanAnimation) this.prepareDylanAnimation();
+		if (this.activeProfile !== "dylan") this.dylanAnimation?.classList.remove("is-playing");
+		else if (!this.dylanAnimation) this.prepareDylanAnimation();
 		this.sendNotification("HOME_PROFILE_CHANGED", this.activeProfile);
 	},
 
 	prepareDylanAnimation () {
 		const artwork = document.createElement("div");
 		artwork.className = "dylan-animation";
-		artwork.setAttribute("aria-hidden", "true");
 		artwork.innerHTML = `
 			<div class="dylan-stage">
-				<div class="dylan-cereal">
+				<div class="dylan-cereal" aria-hidden="true">
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 					<div class="dylan-sprite dylan-cereal-ring"></div>
@@ -75,8 +76,8 @@ Module.register("home-profiles", {
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 				</div>
-				<div class="dylan-cereal-box"></div>
-				<div class="dylan-actors">
+				<div class="dylan-cereal-box" aria-hidden="true"></div>
+				<div class="dylan-actors" aria-hidden="true">
 					<div class="dylan-cable"></div>
 					<div class="dylan-shadow"></div>
 					<div class="dylan-zeke">
@@ -103,8 +104,18 @@ Module.register("home-profiles", {
 					</div>
 					<div class="dylan-sprite dylan-kiss-pose"></div>
 				</div>
+				<button class="dylan-zeke-trigger" type="button" aria-label="Play Dylan’s animation with Zeke"></button>
 			</div>`;
 		const stage = artwork.firstElementChild;
+		const actors = stage.querySelector(".dylan-actors");
+		const trigger = stage.querySelector(".dylan-zeke-trigger");
+		const finishPlayback = (event) => {
+			if (event.target === actors) artwork.classList.remove("is-playing");
+		};
+		trigger.addEventListener("click", () => artwork.classList.add("is-playing"));
+		actors.addEventListener("animationend", finishPlayback);
+		actors.addEventListener("animationcancel", finishPlayback);
+
 		const assetDirectory = new URL("assets/profiles/", document.baseURI);
 		const scene = new Image();
 		scene.alt = "";

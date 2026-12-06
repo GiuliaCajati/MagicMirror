@@ -1,5 +1,5 @@
 .dylan-animation {
-  --dylan-loop: 20s infinite ease-in-out;
+  --dylan-playback: 20s ease-in-out both;
 
   position: fixed;
   inset: 0;
@@ -38,9 +38,17 @@
       text-align: left;
     }
 
-    .region.bottom.bar > .region.bottom.left {
-      grid-area: right;
-      text-align: right;
+    .region.bottom.bar {
+      pointer-events: none;
+
+      > .region.bottom.left {
+        grid-area: right;
+        text-align: right;
+
+        .module.pi-temperature {
+          pointer-events: none;
+        }
+      }
     }
   }
 }
@@ -55,6 +63,9 @@
   --dylan-pour-y: 10.7cqh;
   --dylan-box-width: 18.5cqw;
   --dylan-cereal-drop: calc(95.8cqh - var(--dylan-pour-y));
+  --dylan-zeke-width: 22cqw;
+  --dylan-zeke-rest-top: 85.4cqh;
+  --dylan-zeke-rest-left: 59cqw;
 
   position: absolute;
   bottom: 0;
@@ -80,6 +91,14 @@
   }
 }
 
+.dylan-animation:not(.is-playing) .dylan-stage * {
+  animation-name: none;
+}
+
+.dylan-animation.is-playing .dylan-zeke-trigger {
+  display: none;
+}
+
 .dylan-actors,
 .dylan-person,
 .dylan-flowers,
@@ -92,13 +111,22 @@
 }
 
 .dylan-actors {
-  animation: dylan-actors var(--dylan-loop);
+  animation: dylan-actors var(--dylan-playback);
 }
 
 .dylan-sprite {
   position: absolute;
   aspect-ratio: 1;
   background: var(--dylan-atlas, var(--dylan-sprites)) var(--dylan-tile) / 200% 200% no-repeat;
+}
+
+.dylan-reach-pose,
+.dylan-carry-pose,
+.dylan-walk-pose,
+.dylan-kiss-pose,
+.dylan-zeke-run,
+.dylan-zeke-eat {
+  opacity: 0;
 }
 
 .dylan-sling::before,
@@ -114,8 +142,9 @@
   width: max(2px, 0.55cqw);
   height: calc(var(--dylan-cable-length) * 1cqh);
   background: linear-gradient(90deg, #514139, #b6a188 35% 62%, #514139);
+  transform: translateX(-50%);
   transform-origin: center top;
-  animation: dylan-cable var(--dylan-loop);
+  animation: dylan-cable var(--dylan-playback);
 }
 
 .dylan-shadow {
@@ -125,11 +154,12 @@
   width: 17cqw;
   height: 1.6cqh;
   background: radial-gradient(ellipse, rgb(56 39 31 / 52%), transparent 70%);
-  animation: dylan-shadow var(--dylan-loop);
+  opacity: 0.65;
+  animation: dylan-shadow var(--dylan-playback);
 }
 
 .dylan-person {
-  animation: dylan-person var(--dylan-loop);
+  animation: dylan-person var(--dylan-playback);
 }
 
 .dylan-lift-pose {
@@ -139,7 +169,7 @@
   left: 54cqw;
   width: 39cqw;
   filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
-  animation: dylan-lift-pose var(--dylan-loop);
+  animation: dylan-lift-pose var(--dylan-playback);
 }
 
 .dylan-reach-pose {
@@ -149,7 +179,7 @@
   left: 53.8cqw;
   width: 37.5cqw;
   filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
-  animation: dylan-reach-pose var(--dylan-loop);
+  animation: dylan-reach-pose var(--dylan-playback);
 }
 
 .dylan-carry-pose {
@@ -162,11 +192,11 @@
   width: 40cqw;
   filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
   transform-origin: 55% 94%;
-  animation: dylan-carry-pose var(--dylan-loop);
+  animation: dylan-carry-pose var(--dylan-playback);
 }
 
 .dylan-flowers {
-  animation: dylan-flowers var(--dylan-loop);
+  animation: dylan-flowers var(--dylan-playback);
 }
 
 .dylan-sling {
@@ -175,7 +205,7 @@
   left: 48.65cqw;
   width: 1px;
   height: 6.4cqh;
-  animation: dylan-sling var(--dylan-loop);
+  animation: dylan-sling var(--dylan-playback);
 
   &::before,
   &::after {
@@ -202,11 +232,11 @@
   left: 29.7cqw;
   width: 37cqw;
   transform-origin: 59% 69.5%;
-  animation: dylan-set-bouquet-down var(--dylan-loop);
+  animation: dylan-set-bouquet-down var(--dylan-playback);
 }
 
 .dylan-worker {
-  animation: dylan-worker var(--dylan-loop);
+  animation: dylan-worker var(--dylan-playback);
 
   .dylan-sprite {
     --dylan-atlas: var(--dylan-people);
@@ -220,7 +250,7 @@
 
   top: 75.75cqh;
   left: 5.3cqw;
-  animation: dylan-operate-pose var(--dylan-loop);
+  animation: dylan-operate-pose var(--dylan-playback);
 }
 
 .dylan-walk-pose {
@@ -230,7 +260,7 @@
   left: 3.6cqw;
   transform-origin: center 94%;
   animation:
-    dylan-walk-pose var(--dylan-loop),
+    dylan-walk-pose var(--dylan-playback),
     dylan-steps 0.8s infinite ease-in-out;
 }
 
@@ -242,25 +272,25 @@
   left: 40.6cqw;
   width: 37cqw;
   transform-origin: center 94%;
-  animation: dylan-kiss-pose var(--dylan-loop);
+  animation: dylan-kiss-pose var(--dylan-playback);
 }
 
 .dylan-zeke {
-  animation: dylan-zeke-path var(--dylan-loop);
+  animation: dylan-zeke-path var(--dylan-playback);
 
   .dylan-sprite {
     --dylan-atlas: var(--dylan-dog);
 
-    width: 22cqw;
+    width: var(--dylan-zeke-width);
   }
 }
 
 .dylan-zeke-rest {
   --dylan-tile: 0% 0%;
 
-  top: 85.4cqh;
-  left: 59cqw;
-  animation: dylan-zeke-rest var(--dylan-loop);
+  top: var(--dylan-zeke-rest-top);
+  left: var(--dylan-zeke-rest-left);
+  animation: dylan-zeke-rest var(--dylan-playback);
 }
 
 .dylan-zeke-run {
@@ -270,7 +300,7 @@
   left: 59cqw;
   transform-origin: center 75%;
   animation:
-    dylan-zeke-run var(--dylan-loop),
+    dylan-zeke-run var(--dylan-playback),
     dylan-gallop 0.8s infinite ease-in-out;
 }
 
@@ -280,11 +310,33 @@
   top: 86.1cqh;
   left: 58cqw;
   transform-origin: 54% 72%;
-  animation: dylan-zeke-eat var(--dylan-loop);
+  animation: dylan-zeke-eat var(--dylan-playback);
+}
+
+.dylan-zeke-trigger {
+  position: absolute;
+  /* The resting sprite has transparent padding around Zeke. */
+  top: calc(var(--dylan-zeke-rest-top) + 0.3 * var(--dylan-zeke-width));
+  left: calc(var(--dylan-zeke-rest-left) + 0.045 * var(--dylan-zeke-width));
+  width: calc(0.9 * var(--dylan-zeke-width));
+  height: calc(0.52 * var(--dylan-zeke-width));
+  padding: 0;
+  border: 0;
+  border-radius: 2cqw;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+
+  &:focus-visible {
+    outline: 2px solid #7ddad2;
+    outline-offset: 2px;
+  }
 }
 
 .dylan-cereal {
-  animation: dylan-cereal-window var(--dylan-loop);
+  opacity: 0;
+  animation: dylan-cereal-window var(--dylan-playback);
 }
 
 .dylan-cereal-box {
@@ -295,8 +347,9 @@
   aspect-ratio: 143 / 110;
   background: var(--dylan-box-image) center / contain no-repeat;
   /* Pivot at the lower lip, where the cereal enters the scene. */
+  transform: rotate(-5deg);
   transform-origin: 75.5% 83.2%;
-  animation: dylan-tip-box var(--dylan-loop);
+  animation: dylan-tip-box var(--dylan-playback);
 }
 
 .dylan-cereal-ring {
@@ -308,7 +361,7 @@
   left: calc(var(--dylan-pour-x) - 3cqw);
   width: 6cqw;
   opacity: 0;
-  animation: dylan-cereal-fall var(--dylan-loop);
+  animation: dylan-cereal-fall var(--dylan-playback);
 
   &:nth-child(3n + 2) {
     filter: hue-rotate(-42deg);
@@ -375,7 +428,7 @@
 
 .dylan-balloon {
   transform-origin: 69% 64%;
-  animation: dylan-balloon var(--dylan-loop);
+  animation: dylan-balloon var(--dylan-playback);
 }
 
 .dylan-balloon-art {
