@@ -47,9 +47,14 @@
 
 .dylan-stage {
   --dylan-width: max(100vw, 100vh * 941 / 1671);
-  --dylan-giulia-lift: translate(-13cqw, -28cqh);
-  --dylan-hoist-rise: 31cqh;
-  --dylan-hoist-land: 4cqh;
+  --dylan-giulia-lift: translate(-13cqw, -30cqh);
+  --dylan-cable-length: 45.1;
+  --dylan-hoist-rise: 31;
+  --dylan-hoist-land: 4;
+  --dylan-pour-x: 35.2cqw;
+  --dylan-pour-y: 10.7cqh;
+  --dylan-box-width: 18.5cqw;
+  --dylan-cereal-drop: calc(95.8cqh - var(--dylan-pour-y));
 
   position: absolute;
   bottom: 0;
@@ -63,6 +68,8 @@
     display: block;
     width: 100%;
     height: 100%;
+    /* Leave the old box out of the backdrop so the new one can tilt. */
+    clip-path: polygon(30% 0, 100% 0, 100% 100%, 0 100%, 0 14%, 30% 14%);
   }
 }
 
@@ -73,6 +80,7 @@
   }
 }
 
+.dylan-actors,
 .dylan-person,
 .dylan-flowers,
 .dylan-balloon,
@@ -81,6 +89,10 @@
 .dylan-cereal {
   position: absolute;
   inset: 0;
+}
+
+.dylan-actors {
+  animation: dylan-actors var(--dylan-loop);
 }
 
 .dylan-sprite {
@@ -100,9 +112,9 @@
   top: 17.9cqh;
   left: 48.65cqw;
   width: max(2px, 0.55cqw);
-  height: 45.1cqh;
+  height: calc(var(--dylan-cable-length) * 1cqh);
   background: linear-gradient(90deg, #514139, #b6a188 35% 62%, #514139);
-  transform: translateX(-50%);
+  transform-origin: center top;
   animation: dylan-cable var(--dylan-loop);
 }
 
@@ -127,6 +139,17 @@
   left: 54cqw;
   width: 39cqw;
   filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
+  animation: dylan-lift-pose var(--dylan-loop);
+}
+
+.dylan-reach-pose {
+  --dylan-tile: 100% 0%;
+
+  top: 66.25cqh;
+  left: 53.8cqw;
+  width: 37.5cqw;
+  filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
+  animation: dylan-reach-pose var(--dylan-loop);
 }
 
 .dylan-carry-pose {
@@ -138,6 +161,7 @@
   left: 40.2cqw;
   width: 40cqw;
   filter: drop-shadow(0 0 1px rgb(246 222 188 / 82%));
+  transform-origin: 55% 94%;
   animation: dylan-carry-pose var(--dylan-loop);
 }
 
@@ -204,7 +228,10 @@
 
   top: 75.4cqh;
   left: 3.6cqw;
-  animation: dylan-walk-pose var(--dylan-loop);
+  transform-origin: center 94%;
+  animation:
+    dylan-walk-pose var(--dylan-loop),
+    dylan-steps 0.8s infinite ease-in-out;
 }
 
 .dylan-kiss-pose {
@@ -212,8 +239,9 @@
   --dylan-tile: 0% 100%;
 
   top: 75.8cqh;
-  left: 35.6cqw;
+  left: 40.6cqw;
   width: 37cqw;
+  transform-origin: center 94%;
   animation: dylan-kiss-pose var(--dylan-loop);
 }
 
@@ -223,31 +251,34 @@
   .dylan-sprite {
     --dylan-atlas: var(--dylan-dog);
 
-    width: 23cqw;
+    width: 22cqw;
   }
 }
 
 .dylan-zeke-rest {
   --dylan-tile: 0% 0%;
 
-  top: 85.3cqh;
-  left: 27.9cqw;
+  top: 85.4cqh;
+  left: 59cqw;
   animation: dylan-zeke-rest var(--dylan-loop);
 }
 
 .dylan-zeke-run {
   --dylan-tile: 100% 0%;
 
-  top: 84.8cqh;
-  left: 27.9cqw;
-  animation: dylan-zeke-run var(--dylan-loop);
+  top: 84.9cqh;
+  left: 59cqw;
+  transform-origin: center 75%;
+  animation:
+    dylan-zeke-run var(--dylan-loop),
+    dylan-gallop 0.8s infinite ease-in-out;
 }
 
 .dylan-zeke-eat {
   --dylan-tile: 0% 100%;
 
-  top: 85.9cqh;
-  left: 26.9cqw;
+  top: 86.1cqh;
+  left: 58cqw;
   transform-origin: 54% 72%;
   animation: dylan-zeke-eat var(--dylan-loop);
 }
@@ -256,14 +287,26 @@
   animation: dylan-cereal-window var(--dylan-loop);
 }
 
+.dylan-cereal-box {
+  position: absolute;
+  top: calc(var(--dylan-pour-y) - 0.64 * var(--dylan-box-width));
+  left: calc(var(--dylan-pour-x) - 0.755 * var(--dylan-box-width));
+  width: var(--dylan-box-width);
+  aspect-ratio: 143 / 110;
+  background: var(--dylan-box-image) center / contain no-repeat;
+  /* Pivot at the lower lip, where the cereal enters the scene. */
+  transform-origin: 75.5% 83.2%;
+  animation: dylan-tip-box var(--dylan-loop);
+}
+
 .dylan-cereal-ring {
   --dylan-atlas: var(--dylan-dog);
   --dylan-tile: 100% 100%;
-  --dylan-drift: -2cqw;
+  --dylan-drift: 3.2cqw;
 
-  top: 9.6cqh;
-  left: 8.9cqw;
-  width: 6.8cqw;
+  top: calc(var(--dylan-pour-y) - 3cqw);
+  left: calc(var(--dylan-pour-x) - 3cqw);
+  width: 6cqw;
   opacity: 0;
   animation: dylan-cereal-fall var(--dylan-loop);
 
@@ -276,61 +319,62 @@
   }
 
   &:nth-child(2) {
-    --dylan-drift: -3cqw;
+    --dylan-drift: 1.9cqw;
 
     animation-delay: 0.48s;
   }
 
   &:nth-child(3) {
-    --dylan-drift: 0.4cqw;
+    --dylan-drift: 4.8cqw;
 
     animation-delay: 0.96s;
   }
 
   &:nth-child(4) {
-    --dylan-drift: -1.6cqw;
+    --dylan-drift: 3.7cqw;
 
     animation-delay: 1.55s;
   }
 
   &:nth-child(5) {
-    --dylan-drift: -3.5cqw;
+    --dylan-drift: 1.2cqw;
 
     animation-delay: 2.15s;
   }
 
   &:nth-child(6) {
-    --dylan-drift: -0.6cqw;
+    --dylan-drift: 2.6cqw;
 
     animation-delay: 2.9s;
   }
 
   &:nth-child(7) {
-    --dylan-drift: -2.6cqw;
+    --dylan-drift: 4.5cqw;
 
     animation-delay: 3.6s;
   }
 
   &:nth-child(8) {
-    --dylan-drift: -1.4cqw;
+    --dylan-drift: 2.1cqw;
 
     animation-delay: 4.6s;
   }
 
   &:nth-child(9) {
-    --dylan-drift: -2.8cqw;
+    --dylan-drift: 3.8cqw;
 
     animation-delay: 5.6s;
   }
 
   &:nth-child(10) {
-    --dylan-drift: -0.8cqw;
+    --dylan-drift: 1.5cqw;
 
     animation-delay: 6.6s;
   }
 }
 
 .dylan-balloon {
+  transform-origin: 69% 64%;
   animation: dylan-balloon var(--dylan-loop);
 }
 
@@ -344,74 +388,108 @@
 
 .dylan-string {
   position: absolute;
-  top: 62.4cqh;
+  top: 62.6cqh;
   left: 68.4cqw;
   width: 1.6cqw;
-  height: 5.35cqh;
+  height: 6cqh;
   border-inline-start: max(1px, 0.22cqw) solid #cab095;
   border-radius: 60% 0 0 30%;
-  transform: rotate(18deg);
+  transform: rotate(15deg);
   transform-origin: top left;
 }
 
 /* Lift, hand off the stems, land together, then hold the kiss while Zeke eats. */
+@keyframes dylan-actors {
+  0%,
+  93.5%,
+  100% {
+    opacity: 1;
+  }
+
+  97%,
+  98% {
+    opacity: 0;
+  }
+}
+
 @keyframes dylan-person {
   0%,
   12%,
-  99%,
+  98%,
+  100% {
+    transform: translate(0, 0);
+  }
+
+  42%,
+  96% {
+    transform: var(--dylan-giulia-lift);
+  }
+}
+
+@keyframes dylan-lift-pose {
+  0%,
+  42%,
+  98%,
   100% {
     opacity: 1;
-    transform: translate(0, 0);
   }
 
-  39%,
-  44% {
-    opacity: 1;
-    transform: var(--dylan-giulia-lift);
-  }
-
-  49%,
-  92% {
-    opacity: 0;
-    transform: var(--dylan-giulia-lift);
-  }
-
+  45%,
   96% {
     opacity: 0;
-    transform: translate(0, 0);
+  }
+}
+
+@keyframes dylan-reach-pose {
+  0%,
+  42%,
+  49%,
+  100% {
+    opacity: 0;
+  }
+
+  45%,
+  46.5% {
+    opacity: 1;
   }
 }
 
 @keyframes dylan-carry-pose {
   0%,
-  44%,
-  80%,
-  100% {
+  46.5% {
     opacity: 0;
+    transform: none;
   }
 
   49%,
-  74% {
+  76% {
     opacity: 1;
+    transform: none;
+  }
+
+  83%,
+  100% {
+    opacity: 0;
+    transform: translate(1.2cqw, 0.65cqh) rotate(2deg);
   }
 }
 
 @keyframes dylan-set-bouquet-down {
   0%,
-  42%,
+  43%,
   98%,
   100% {
     transform: none;
   }
 
   49%,
-  74% {
+  76% {
     transform: scale(0.83);
   }
 
-  82%,
-  91% {
-    transform: translate(-13cqw, 8cqh) rotate(-9deg) scale(0.83);
+  86%,
+  96% {
+    transform: translate(-21cqw, 8.7cqh) rotate(-10deg) scale(0.83);
   }
 }
 
@@ -421,28 +499,25 @@
   98%,
   100% {
     opacity: 1;
-    transform: translate(0, 0);
+    transform: translate(0, 0) rotate(0deg);
   }
 
-  39%,
-  46% {
+  42% {
     opacity: 1;
-    transform: var(--dylan-giulia-lift);
+    transform: var(--dylan-giulia-lift) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.35, 0, 0.6, 0.75);
   }
 
-  65% {
+  66% {
     opacity: 1;
-    transform: translate(-20cqw, -49cqh);
+    transform: translate(-20cqw, -48cqh) rotate(-7deg);
+    animation-timing-function: cubic-bezier(0.25, 0.3, 0.7, 1);
   }
 
-  78% {
+  82%,
+  96% {
     opacity: 0;
-    transform: translate(-22cqw, -61cqh);
-  }
-
-  87% {
-    opacity: 0;
-    transform: translate(0, 0);
+    transform: translate(-24cqw, -61cqh) rotate(-11deg);
   }
 }
 
@@ -456,55 +531,55 @@
 
   46%,
   51% {
-    transform: translateY(calc(-1 * var(--dylan-hoist-rise)));
+    transform: translateY(calc(-1cqh * var(--dylan-hoist-rise)));
   }
 
-  74%,
-  91% {
-    transform: translateY(var(--dylan-hoist-land));
+  76%,
+  96% {
+    transform: translateY(calc(1cqh * var(--dylan-hoist-land)));
   }
 }
 
 @keyframes dylan-cable {
   0%,
   22%,
+  98%,
   100% {
-    height: 45.1cqh;
     opacity: 1;
+    transform: translateX(-50%) scaleY(1);
   }
 
   46%,
   51% {
-    height: calc(45.1cqh - var(--dylan-hoist-rise));
     opacity: 1;
+    transform: translateX(-50%) scaleY(calc(1 - var(--dylan-hoist-rise) / var(--dylan-cable-length)));
   }
 
-  74% {
-    height: calc(45.1cqh + var(--dylan-hoist-land));
+  76% {
     opacity: 1;
+    transform: translateX(-50%) scaleY(calc(1 + var(--dylan-hoist-land) / var(--dylan-cable-length)));
   }
 
-  81%,
-  91% {
-    height: calc(45.1cqh + var(--dylan-hoist-land));
+  84% {
     opacity: 0;
   }
 
-  98% {
-    height: 45.1cqh;
+  96% {
     opacity: 0;
+    transform: translateX(-50%) scaleY(calc(1 + var(--dylan-hoist-land) / var(--dylan-cable-length)));
   }
 }
 
 @keyframes dylan-sling {
   0%,
-  74%,
+  76%,
+  98%,
   100% {
     opacity: 1;
   }
 
-  81%,
-  98% {
+  84%,
+  96% {
     opacity: 0;
   }
 }
@@ -512,20 +587,20 @@
 @keyframes dylan-shadow {
   0%,
   12%,
-  96%,
+  98%,
   100% {
     opacity: 0.65;
     transform: none;
   }
 
-  39%,
+  42%,
   51% {
     opacity: 0.15;
     transform: translateX(-13cqw) scale(0.75);
   }
 
-  74%,
-  91% {
+  76%,
+  96% {
     opacity: 0.9;
     transform: translate(-9cqw, 4.5cqh) scale(0.9);
   }
@@ -534,50 +609,27 @@
 @keyframes dylan-worker {
   0%,
   52%,
+  98%,
   100% {
-    opacity: 1;
-    transform: none;
+    transform: translateX(0);
   }
 
-  57% {
-    transform: translate(8cqw, -0.6cqh);
-  }
-
-  62% {
-    transform: translateX(16cqw);
-  }
-
-  67% {
-    transform: translate(24cqw, -0.6cqh);
-  }
-
-  74% {
-    opacity: 1;
-    transform: translateX(32cqw);
-  }
-
-  80%,
-  94% {
-    opacity: 0;
-    transform: translateX(32cqw);
-  }
-
+  77%,
   96% {
-    opacity: 0;
-    transform: none;
+    transform: translateX(36cqw);
   }
 }
 
 @keyframes dylan-operate-pose {
   0%,
   50%,
-  96%,
+  98%,
   100% {
     opacity: 1;
   }
 
   54%,
-  94% {
+  96% {
     opacity: 0;
   }
 }
@@ -585,154 +637,197 @@
 @keyframes dylan-walk-pose {
   0%,
   50%,
-  96%,
+  83%,
   100% {
     opacity: 0;
   }
 
   54%,
-  94% {
+  77% {
     opacity: 1;
+  }
+}
+
+@keyframes dylan-steps {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-0.8deg);
+  }
+
+  50% {
+    transform: translateY(-0.48cqh) rotate(0.8deg);
   }
 }
 
 @keyframes dylan-kiss-pose {
   0%,
-  74%,
-  96%,
+  98%,
   100% {
     opacity: 0;
+    transform: none;
   }
 
-  80%,
-  92% {
+  76% {
+    opacity: 0;
+    transform: translate(-0.55cqw, 0.2cqh) rotate(-1.8deg);
+  }
+
+  83% {
     opacity: 1;
+    transform: none;
+  }
+
+  93.5%,
+  97% {
+    opacity: 1;
+    transform: rotate(0.7deg);
   }
 }
 
 @keyframes dylan-zeke-path {
   0%,
-  57%,
+  69%,
   98%,
   100% {
-    transform: none;
+    transform: translateX(0);
   }
 
-  62% {
-    transform: translate(-5cqw, -1.3cqh);
-  }
-
-  68% {
-    transform: translateX(-10cqw);
-  }
-
-  74% {
-    transform: translate(-16cqw, -1.4cqh);
-  }
-
-  80% {
-    transform: translate(-21cqw, -0.9cqh);
-  }
-
-  84%,
+  87%,
   96% {
-    transform: translateX(-22.5cqw);
+    transform: translateX(-26cqw);
   }
 }
 
 @keyframes dylan-zeke-rest {
   0%,
-  57%,
+  68%,
+  98%,
   100% {
     opacity: 1;
   }
 
-  62%,
-  98% {
+  72%,
+  96% {
     opacity: 0;
   }
 }
 
 @keyframes dylan-zeke-run {
   0%,
-  57%,
-  85%,
+  68%,
+  87%,
   100% {
     opacity: 0;
   }
 
-  61%,
-  81% {
+  72%,
+  83% {
     opacity: 1;
+  }
+}
+
+@keyframes dylan-gallop {
+  0%,
+  100% {
+    transform: translateY(-0.15cqh) rotate(-2deg) scale(0.98, 1.03);
+  }
+
+  50% {
+    transform: translateY(-1.05cqh) rotate(2deg) scale(1.04, 0.96);
   }
 }
 
 @keyframes dylan-zeke-eat {
   0%,
-  81%,
-  96%,
+  83%,
+  98%,
   100% {
     opacity: 0;
+    transform: none;
   }
 
-  85%,
-  89%,
-  94% {
+  87%,
+  90%,
+  96% {
     opacity: 1;
     transform: none;
   }
 
-  88% {
+  89%,
+  93% {
     opacity: 1;
     transform: rotate(2deg);
   }
 }
 
+@keyframes dylan-tip-box {
+  0%,
+  27%,
+  90%,
+  100% {
+    transform: rotate(-5deg);
+  }
+
+  36%,
+  49%,
+  63% {
+    transform: rotate(8deg);
+  }
+
+  42%,
+  56%,
+  72% {
+    transform: rotate(11deg);
+  }
+}
+
 @keyframes dylan-cereal-window {
   0%,
-  36%,
+  33%,
   98%,
   100% {
     opacity: 0;
   }
 
-  39%,
-  93% {
+  36%,
+  94% {
     opacity: 1;
   }
 }
 
 @keyframes dylan-cereal-fall {
   0%,
-  37% {
+  35% {
     opacity: 0;
-    transform: translate(0, -1.2cqh);
+    transform: translate(0, -0.5cqh) rotate(0deg);
   }
 
-  39% {
+  37% {
     opacity: 1;
-    transform: translate(0, 2cqh) rotate(35deg);
+    transform: translate(0.35cqw, 0.7cqh) rotate(35deg);
+    animation-timing-function: cubic-bezier(0.55, 0.12, 0.82, 0.45);
+  }
+
+  58% {
+    opacity: 1;
+    transform: translate(var(--dylan-drift), var(--dylan-cereal-drop)) rotate(350deg);
+    animation-timing-function: ease-out;
+  }
+
+  60% {
+    transform: translate(var(--dylan-drift), calc(var(--dylan-cereal-drop) - 1.15cqh)) rotate(387deg);
     animation-timing-function: ease-in;
   }
 
-  65% {
+  62%,
+  71% {
     opacity: 1;
-    transform: translate(var(--dylan-drift), 84.4cqh) rotate(295deg);
-  }
-
-  67% {
-    opacity: 1;
-    transform: translate(var(--dylan-drift), 83.9cqh) rotate(335deg);
-  }
-
-  73% {
-    opacity: 1;
-    transform: translate(var(--dylan-drift), 84.4cqh) rotate(360deg);
+    transform: translate(var(--dylan-drift), var(--dylan-cereal-drop)) rotate(415deg);
   }
 
   85%,
   100% {
     opacity: 0;
-    transform: translate(var(--dylan-drift), 84.4cqh) rotate(360deg);
+    transform: translate(var(--dylan-drift), var(--dylan-cereal-drop)) rotate(415deg);
   }
 }

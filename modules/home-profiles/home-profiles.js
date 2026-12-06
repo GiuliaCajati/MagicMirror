@@ -63,8 +63,6 @@ Module.register("home-profiles", {
 		artwork.setAttribute("aria-hidden", "true");
 		artwork.innerHTML = `
 			<div class="dylan-stage">
-				<div class="dylan-cable"></div>
-				<div class="dylan-shadow"></div>
 				<div class="dylan-cereal">
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 					<div class="dylan-sprite dylan-cereal-ring"></div>
@@ -77,27 +75,33 @@ Module.register("home-profiles", {
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 					<div class="dylan-sprite dylan-cereal-ring"></div>
 				</div>
-				<div class="dylan-worker">
-					<div class="dylan-sprite dylan-operate-pose"></div>
-					<div class="dylan-sprite dylan-walk-pose"></div>
-				</div>
-				<div class="dylan-person">
-					<div class="dylan-sprite dylan-lift-pose"></div>
-				</div>
-				<div class="dylan-flowers">
-					<div class="dylan-sling"></div>
-					<div class="dylan-sprite dylan-bouquet"></div>
-					<div class="dylan-sprite dylan-carry-pose"></div>
-				</div>
-				<div class="dylan-balloon">
-					<div class="dylan-sprite dylan-balloon-art"></div>
-					<div class="dylan-string"></div>
-				</div>
-				<div class="dylan-sprite dylan-kiss-pose"></div>
-				<div class="dylan-zeke">
-					<div class="dylan-sprite dylan-zeke-rest"></div>
-					<div class="dylan-sprite dylan-zeke-run"></div>
-					<div class="dylan-sprite dylan-zeke-eat"></div>
+				<div class="dylan-cereal-box"></div>
+				<div class="dylan-actors">
+					<div class="dylan-cable"></div>
+					<div class="dylan-shadow"></div>
+					<div class="dylan-zeke">
+						<div class="dylan-sprite dylan-zeke-rest"></div>
+						<div class="dylan-sprite dylan-zeke-run"></div>
+						<div class="dylan-sprite dylan-zeke-eat"></div>
+					</div>
+					<div class="dylan-worker">
+						<div class="dylan-sprite dylan-operate-pose"></div>
+						<div class="dylan-sprite dylan-walk-pose"></div>
+					</div>
+					<div class="dylan-flowers">
+						<div class="dylan-sling"></div>
+						<div class="dylan-sprite dylan-bouquet"></div>
+						<div class="dylan-sprite dylan-carry-pose"></div>
+					</div>
+					<div class="dylan-person">
+						<div class="dylan-sprite dylan-lift-pose"></div>
+						<div class="dylan-sprite dylan-reach-pose"></div>
+					</div>
+					<div class="dylan-balloon">
+						<div class="dylan-sprite dylan-balloon-art"></div>
+						<div class="dylan-string"></div>
+					</div>
+					<div class="dylan-sprite dylan-kiss-pose"></div>
 				</div>
 			</div>`;
 		const stage = artwork.firstElementChild;
@@ -109,7 +113,8 @@ Module.register("home-profiles", {
 		const spriteLoads = [
 			["--dylan-sprites", "dylan-animation-sprites.png"],
 			["--dylan-people", "dylan-landing-poses.png"],
-			["--dylan-dog", "dylan-zeke-poses.png"]
+			["--dylan-dog", "dylan-zeke-poses.png"],
+			["--dylan-box-image", "dylan-cereal-box.png"]
 		].map(([property, filename]) => {
 			const sprites = new Image();
 			sprites.src = new URL(filename, assetDirectory).href;
